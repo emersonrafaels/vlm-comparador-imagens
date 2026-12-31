@@ -1,0 +1,18 @@
+{"ts": "2026-12-31T10:54:08.901", "level": "INFO", "logger": "comparador", "msg": "run_start", "event": "run_start", "run": "20261231-105408-08c075", "images": 2, "model": "anthropic:claude-opus-5-6"}
+{"ts": "2026-12-31T10:54:09.141", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "pairing", "event": "stage_start"}
+{"ts": "2026-12-31T10:54:09.171", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "pairing", "event": "stage_end", "duration_s": 0.024}
+{"ts": "2026-12-31T10:54:09.358", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "alignment", "event": "stage_start"}
+{"ts": "2026-12-31T10:54:31.158", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "alignment", "event": "stage_end", "duration_s": 21.799}
+{"ts": "2026-12-31T10:54:31.327", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "comparison", "event": "stage_start"}
+{"ts": "2026-12-31T10:56:16.028", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "comparison", "event": "stage_end", "duration_s": 104.701}
+{"ts": "2026-12-31T10:56:16.252", "level": "INFO", "logger": "comparador", "msg": "run_end", "event": "run_end", "run": "20261231-105408-08c075", "status": "done", "cost_usd": 0.092683, "duration_s": 127.3}
+{"ts": "2026-12-31T11:23:15.428", "level": "INFO", "logger": "comparador", "msg": "run_start", "event": "run_start", "run": "20261231-112315-5c8f05", "images": 6, "model": "anthropic:claude-opus-5-6"}
+{"ts": "2026-12-31T11:23:15.506", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "pairing", "event": "stage_start"}
+{"ts": "2026-12-31T11:23:37.119", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "pairing", "event": "stage_end", "duration_s": 21.612}
+{"ts": "2026-12-31T11:23:37.206", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "alignment", "event": "stage_start"}
+{"ts": "2026-12-31T11:23:43.056", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "alignment", "event": "stage_end", "duration_s": 5.85}
+{"ts": "2026-12-31T11:23:43.140", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "comparison", "event": "stage_start"}
+{"ts": "2026-12-31T11:24:25.130", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "comparison", "event": "stage_end", "duration_s": 41.989}
+{"ts": "2026-12-31T11:24:25.299", "level": "INFO", "logger": "comparador", "msg": "stage_start", "stage": "synthesis", "event": "stage_start"}
+{"ts": "2026-12-31T11:24:37.752", "level": "INFO", "logger": "comparador", "msg": "stage_end", "stage": "synthesis", "event": "stage_end", "duration_s": 12.453}
+{"ts": "2026-12-31T11:24:37.895", "level": "INFO", "logger": "comparador", "msg": "run_end", "event": "run_end", "run": "20261231-112315-5c8f05", "status": "done", "cost_usd": 0.325472, "duration_s": 82.4}
