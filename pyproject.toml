@@ -1,0 +1,17 @@
+[project]
+name = "vlm-comparador-imagens"
+version = "0.1.0"
+description = "Compara imagens de antes e depois (soltas ou dentro de PDF) com um modelo de visão"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+extend-exclude = ["libs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "libs/obslog/src", "libs/llm_gateway/src", "libs/imaging/src"]
+testpaths = ["tests", "libs"]

@@ -1,0 +1,22 @@
+pydantic>=2.10
+dynaconf>=3.2
+fastapi>=0.115
+uvicorn>=0.32
+python-multipart>=0.0.9
+pillow>=11
+imagehash>=4.3
+numpy>=2
+opencv-python-headless>=4.10   # alinhamento das fotos e mapa de diferenças
+pypdfium2>=4.30                # imagens dos PDFs, com a legenda; sem imagem embutida, desenha as páginas
+pypdf>=5                       # usado por libs/imaging e pela IARA no modo de PDF como texto
+
+# provedores de LLM (instale os que a configuração usar)
+anthropic>=2.6
+# openai>=1.60                 # modelos "openai:..."
+# google-genai>=1.0            # modelos "google:..."
+# iara_genai_sdk               # só dentro do Itaú: modelos "iara:..."
+
+# testes
+pytest>=8
+httpx>=0.27
+reportlab>=4

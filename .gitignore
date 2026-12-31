@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.cache/
+.pytest_cache/
+.ruff_cache/
+output/
+# imagens e PDFs enviados e o banco local: podem ter conteúdo sensível
+data/
+config/.secrets.toml
+config/settings.local.toml
+.env
+panel/node_modules/
+*.tsbuildinfo

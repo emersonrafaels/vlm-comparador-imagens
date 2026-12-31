@@ -1,0 +1,7 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Painel", "type": "debugpy", "request": "launch", "program": "${workspaceFolder}/main.py", "console": "integratedTerminal" },
+    { "name": "Painel (simulado, sem chave)", "type": "debugpy", "request": "launch", "program": "${workspaceFolder}/main.py", "args": ["--simulated"], "console": "integratedTerminal" }
+  ]
+}
