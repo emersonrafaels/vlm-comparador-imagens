@@ -17,7 +17,7 @@ Os PDFs trazem as mesmas fotos com legenda, para testar a extração de imagens 
 
 ## Lote de avaliação
 
-A pasta [lote_avaliacao/](lote_avaliacao/GABARITO.md) tem três PDFs de ATM para medir a qualidade do modelo, um fácil, um médio e um difícil, com gabarito próprio e pontuação. No difícil, as mudanças são discretas e uma das vistas não mudou nada.
+A pasta [lote_avaliacao/](lote_avaliacao/GABARITO.md) tem três PDFs de ATM para medir a qualidade do modelo, um fácil, um médio e um difícil, com gabarito próprio e pontuação. Envie os três na seção **Backtest** e use **Nova rodada** para testar outro modelo. No difícil, as mudanças são discretas e uma das vistas não mudou nada.
 
 ## Gabarito
 

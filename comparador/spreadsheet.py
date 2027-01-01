@@ -1,4 +1,4 @@
-"""Base de resultado do lote em Excel: Resumo, Relatórios, Grupos e Mudanças, para quem não usa o painel."""
+"""Base de resultado do backtest em Excel: Resumo, Relatórios, Grupos e Mudanças, para quem não usa o painel."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def bullets(items: Sequence[str]) -> str:
 
 
 def build(batch: Batch, store: Store) -> bytes:
-    """O arquivo .xlsx do lote, com o que já estiver pronto.
+    """O arquivo .xlsx da rodada, com o que já estiver pronto.
 
     Raises:
         ImportError: openpyxl não instalado.
@@ -77,7 +77,8 @@ def build(batch: Batch, store: Store) -> bytes:
     services = Counter(r.service for r in results)
     waiting = sum(i.status in ("queued", "running") for i in batch.items)
     rows: list[tuple[str, Any]] = [
-        ("Lote", batch.title),
+        ("Backtest", batch.title),
+        ("Rodada", batch.round),
         ("Criado em", f"{batch.created_at:%d/%m/%Y %H:%M}"),
         ("Pedido", batch.prompt),
         ("Relatórios", len(batch.items)),
@@ -87,6 +88,7 @@ def build(batch: Batch, store: Store) -> bytes:
         *((f"Serviço: {SERVICE_PT[k].lower()}", services[k]) for k in SERVICE_PT if k != "not_applicable" or services[k]),
         ("Para conferir", sum(bool(r.review) for r in results)),
         ("Modelo", batch.main_model if batch.mode == "api" else "Simulado"),
+        ("Versão das instruções", batch.prompts_version or "Não registrada"),
         ("Como ler", "Cada linha de Relatórios é um PDF ou as fotos de uma pasta. Grupos detalha cada local comparado e "
          "Mudanças, cada mudança vista. "
          "A coluna Nº do relatório liga as três abas."),

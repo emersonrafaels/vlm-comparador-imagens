@@ -11,7 +11,7 @@ from datetime import datetime
 from llm_gateway import split_model
 from pydantic import BaseModel, Field
 
-from .analysis import Analyzer, Canceled, log
+from .analysis import Analyzer, Canceled, Observer, log
 from .llm import LlmClient
 from .models import Comparison, PairingMode, PairSpec, Run
 from .settings import Effort, Settings, has_credentials
@@ -29,6 +29,7 @@ class RunRequest(BaseModel):
     fast_model: str = ""
     effort: Effort | None = None
     refresh: bool = Field(False, description="ignora respostas guardadas e chama o modelo de novo")
+    batch_id: str | None = Field(None, description="rodada do backtest que recebe o resultado; vazio = a primeira da comparação")
 
 
 class RunError(ValueError):
@@ -55,10 +56,10 @@ class RunManager:
         ).start()
         return run
 
-    def run_now(self, comparison: Comparison, req: RunRequest) -> Run:
-        """Como `start`, mas só volta com a análise terminada (usado pelo lote, que já tem a própria thread)."""
+    def run_now(self, comparison: Comparison, req: RunRequest, observer: Observer | None = None) -> Run:
+        """Como `start`, mas só volta com a análise terminada (usado pelo backtest, que já tem a própria thread)."""
         run = self._register(comparison, req)
-        self._work(comparison, run, req)
+        self._work(comparison, run, req, observer)
         return run
 
     def models(self, main: str, fast: str) -> tuple[str, str]:
@@ -90,7 +91,8 @@ class RunManager:
         now = datetime.now()
         run = Run(
             id=f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", comparison_id=comparison.id, created_at=now,
-            mode=cfg.execution.mode, prompt=req.prompt.strip(), pairing=req.pairing, group_size=req.group_size,
+            batch_id=req.batch_id or comparison.batch_id, mode=cfg.execution.mode, prompt=req.prompt.strip(),
+            pairing=req.pairing, group_size=req.group_size,
             main_model=main, fast_model=fast,
             effort=effort, prompts_version=cfg.prompts.version,
         )  # fmt: skip
@@ -120,8 +122,8 @@ class RunManager:
             if len(p.images) > self.cfg.pipeline.max_group_images:
                 raise RunError(f"São fotos demais num grupo: o limite é {self.cfg.pipeline.max_group_images}.")
 
-    def _work(self, comparison: Comparison, run: Run, req: RunRequest) -> None:
-        t0 = time.perf_counter()
+    def _work(self, comparison: Comparison, run: Run, req: RunRequest, observer: Observer | None = None) -> None:
+        t0, analyzer = time.perf_counter(), None
 
         def save(r: Run) -> None:
             r.duration_s = round(time.perf_counter() - t0, 1)
@@ -132,7 +134,7 @@ class RunManager:
             log.event("run_start", run=run.id, images=len(comparison.images), model=run.main_model)
             llm = self._client(self.cfg, run.effort, req.refresh)
             canceled = self._cancel[run.id].is_set
-            analyzer = Analyzer(self.cfg, llm, comparison, self.store.path(comparison.id), run, save, canceled)
+            analyzer = Analyzer(self.cfg, llm, comparison, self.store.path(comparison.id), run, save, canceled, observer)
             analyzer.execute(req.pairs)
         except Canceled:
             run.status = "canceled"
@@ -140,6 +142,8 @@ class RunManager:
             log.logger.exception("falha na análise %s", run.id)
             run.status, run.error = "error", str(e)[:800] or type(e).__name__
         finally:
+            if analyzer:
+                analyzer.close()
             for pair in run.pairs:  # o que não chegou a rodar não fica "na fila" para sempre
                 if pair.status in ("queued", "running"):
                     pair.status, pair.error = "error", "Não analisado: a análise parou antes."

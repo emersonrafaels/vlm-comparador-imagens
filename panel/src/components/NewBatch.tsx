@@ -1,11 +1,14 @@
-import { ChevronRight, FileText, FileUp, FolderOpen, Images, Loader2, Play, RotateCcw, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { api, type AppSettings } from "../api";
-import { modelName, plural } from "../format";
+import { ArrowLeft, ArrowRight, ChevronRight, Database, FileText, FileUp, FolderOpen, Images, Loader2, Play, RefreshCw, RotateCcw, X, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { api, type AppSettings, type Batch, type BatchSummary } from "../api";
+import { EFFORT, brl, duration, modelName, plural } from "../format";
 import { PromptBox } from "./PromptBox";
 import { InfoBox } from "./ui/InfoBox";
+import { ModelCombobox } from "./ui/ModelCombobox";
 import { Meter } from "./ui/Panel";
-import { InfoTip, Tooltip } from "./ui/Tooltip";
+import { ProviderPicker, findChoice, withProvider } from "./ui/ProviderPicker";
+import { Steps } from "./ui/Steps";
+import { InfoTip } from "./ui/Tooltip";
 
 /** Arquivo escolhido, com o caminho a partir da pasta escolhida (inclusive). */
 interface Found { file: File; path: string }
@@ -27,7 +30,7 @@ async function walk(entry: FileSystemEntry, prefix = ""): Promise<Found[]> {
   }
 }
 
-/** Um relatório do lote: um PDF ou as fotos de uma mesma pasta. */
+/** Um relatório do backtest: um PDF ou as fotos de uma mesma pasta. */
 interface Report { key: string; name: string; folder: string; photos: boolean; files: Found[] }
 const byName = (a: string, b: string) => a.localeCompare(b, "pt-BR", { numeric: true });
 
@@ -53,22 +56,38 @@ function withoutRoot(found: Found[]): Found[] {
 
 interface Props {
   config: AppSettings;
+  /** modelos em uso na Análise, com o provedor: são o ponto de partida */
   models: { main: string; fast: string };
-  /** lote enviado e começado */
+  /** rodada de que esta parte: mesmos relatórios, com os dados dela preenchidos */
+  source?: Batch;
+  /** rodada que está rodando agora; só há uma de cada vez */
+  active?: BatchSummary;
+  /** backtest enviado e começado */
   created: (id: string) => void;
   cancel?: () => void;
 }
 
-/** Novo lote: os PDFs e as fotos, o pedido e o envio, um arquivo por vez. */
-export function NewBatch({ config, models, created, cancel }: Props) {
+const FILES = 0, REQUEST = 1, REUSE = 2, REVIEW = 3;
+
+/** Novo backtest ou nova rodada, em quatro passos: relatórios, pedido e modelo, reaproveitamento e revisão. */
+export function NewBatch({ config, models, source, active, created, cancel }: Props) {
+  const simulated = config.mode === "simulated";
+  const start = source && source.mode === "api" ? { main: source.main_model, fast: source.fast_model } : models;
+  const [step, setStep] = useState(source ? REQUEST : FILES);
+  const [provider, setProvider] = useState(start.main.split(":")[0]);
+  const [main, setMain] = useState(start.main);
+  const [fast, setFast] = useState(start.fast);
+  const [effort, setEffort] = useState(source?.effort ?? config.effort);
+  const [refresh, setRefresh] = useState(false);
   const [found, setFound] = useState<Found[]>([]);
   const [ignored, setIgnored] = useState(0);
   const [title, setTitle] = useState("");
-  const [prompt, setPrompt] = useState((config.presets.find((p) => p.id === "service") ?? config.presets[0])?.prompt ?? "");
+  const [prompt, setPrompt] = useState(source?.prompt ?? (config.presets.find((p) => p.id === "service") ?? config.presets[0])?.prompt ?? "");
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
   const [sending, setSending] = useState<{ id: string; sent: number; total: number } | null>(null);
   const [missed, setMissed] = useState<{ id: string; files: Found[] } | null>(null);
+  const [starting, setStarting] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const { max_batch_files: limit, max_file_mb: size, max_images: most } = config.limits;
 
@@ -107,10 +126,22 @@ export function NewBatch({ config, models, created, cancel }: Props) {
   const reports = useMemo(() => (found.length ? reportsOf(withoutRoot(found)) : []), [found]);
   const alone = reports.filter((r) => r.photos && r.files.length < 2), crowded = reports.filter((r) => r.photos && r.files.length > most);
   const discard = (gone: Found[]) => { const paths = new Set(gone.map((f) => f.file)); setFound(found.filter((f) => !paths.has(f.file))); };
-  const problem = !found.length ? "Escolha os PDFs, as fotos ou uma pasta"
-    : reports.length > limit ? `São ${reports.length} relatórios: o limite é ${limit} por lote. Divida em lotes menores`
-    : !prompt.trim() ? "Escreva o que você quer saber"
-    : !config.api_available ? "Nenhum provedor com credencial: preencha config/.secrets.toml e reinicie" : "";
+  const body = { prompt, main_model: withProvider(main, provider), fast_model: withProvider(fast, provider), effort, refresh };
+  const options = config.models.filter((m) => m.provider === provider && !m.text_only), choice = findChoice(config, provider);
+  const keyless = !simulated && [body.main_model, body.fast_model].map((m) => m.split(":")[0]).find((p) => !config.keyed_providers.includes(p));
+  const total = source ? source.items.length : reports.length;
+  // o que impede de começar, com o passo em que se resolve
+  const problems: { step: number; text: string }[] = [
+    !source && !found.length && { step: FILES, text: "Escolha os PDFs, as fotos ou uma pasta" },
+    !source && reports.length > limit && { step: FILES, text: `São ${reports.length} relatórios, e o limite é ${limit}. Divida em backtests menores` },
+    prompt.trim().length < 3 && { step: REQUEST, text: "Escreva o que você quer saber" },
+    !main.trim() && { step: REQUEST, text: "Escolha o modelo principal" },
+    !fast.trim() && { step: REQUEST, text: "Escolha o modelo rápido" },
+    keyless && { step: REQUEST, text: `O provedor ${keyless} está sem credencial: preencha config/.secrets.toml e reinicie` },
+    active && { step: REVIEW, text: `A rodada ${active.round} de "${active.title}" está em execução. Espere terminar ou interrompa` },
+  ].filter((x) => !!x);
+  const missing = (n: number) => problems.find((p) => p.step === n)?.text;
+  const unchanged = !!source && !simulated && source.mode === "api" && source.prompt === prompt.trim() && source.main_model === body.main_model && source.fast_model === body.fast_model && source.effort === effort && source.prompts_version === config.prompts_version;
 
   /** Envia os arquivos; se algum não chega, pergunta antes de analisar sem ele. */
   const upload = async (id: string, files: Found[]) => {
@@ -130,13 +161,15 @@ export function NewBatch({ config, models, created, cancel }: Props) {
   };
   const begin = async (id: string) => {
     try { await api.runBatch(id, "start"); } catch (e) { setError((e as Error).message); }
-    created(id); // mesmo sem começar, o lote existe: a tela dele tem o botão de analisar
+    created(id); // mesmo sem começar, o backtest existe: a tela dele tem o botão de analisar
   };
   const submit = async () => {
-    if (problem || sending) return;
-    setError("");
-    try { await upload((await api.createBatch({ title, prompt, main_model: models.main, fast_model: models.fast })).id, reports.flatMap((r) => r.files)); }
-    catch (e) { setError((e as Error).message); setSending(null); }
+    if (problems.length || sending || starting) return;
+    setError(""); setStarting(true);
+    try {
+      if (source) created((await api.newRound(source.id, body)).id);
+      else await upload((await api.createBatch({ title, ...body })).id, reports.flatMap((r) => r.files));
+    } catch (e) { setError((e as Error).message); setSending(null); } finally { setStarting(false); }
   };
   const stop = () => {
     const id = sending?.id ?? missed?.id;
@@ -145,19 +178,38 @@ export function NewBatch({ config, models, created, cancel }: Props) {
     if (id) api.removeBatch(id).catch(() => undefined);
   };
 
-  const button = "flex items-center gap-2 rounded-lg px-4 py-2 font-semibold";
+  const locked = !!sending || !!missed || starting;
+  const reuseOption = (v: boolean, Icon: LucideIcon, label: string, text: ReactNode) => (
+    <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-blueprint/40 ${refresh === v ? "border-blueprint bg-blueprint-soft/60" : "border-line hover:border-blueprint/50"}`}>
+      <input type="radio" name="reuse" checked={refresh === v} onChange={() => setRefresh(v)} className="mt-1 accent-blueprint" />
+      <span className="min-w-0 text-sm"><b className="flex items-center gap-1.5 font-semibold"><Icon size={15} className="text-blueprint" aria-hidden />{label}</b><span className="mt-0.5 block text-muted">{text}</span></span>
+    </label>
+  );
+  const first = [...new Set(problems.map((p) => p.step))];
   return (
     <div className="mx-auto max-w-[980px] px-4 py-6 sm:px-6">
       <div className="mb-5 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="largo flex items-center gap-2 text-[28px] font-bold leading-tight">Novo lote <InfoTip term="batch" /></h2>
-          <p className="text-muted">Escolha vários PDFs e fotos, ou uma pasta inteira. Tudo é analisado com o mesmo pedido e o resultado sai numa base em Excel.</p>
+        <div className="min-w-0">
+          <h2 className="largo flex items-center gap-2 text-[28px] font-bold leading-tight">{source ? "Nova rodada" : "Novo backtest"} <InfoTip term={source ? "round" : "batch"} /></h2>
+          <p className="text-muted [overflow-wrap:anywhere]">{source ? <>Os mesmos relatórios de <b className="font-semibold text-ink">{source.title}</b>, com outro pedido ou outro modelo. Nada é enviado de novo, e dá para comparar as rodadas no fim.</> : "Envie vários PDFs e fotos, ou uma pasta inteira. Tudo é analisado com o mesmo pedido, você acompanha a execução e o resultado sai numa base em Excel."}</p>
         </div>
-        {cancel && !sending && <button type="button" onClick={cancel} aria-label="Fechar" className="rounded-full p-2 text-muted hover:bg-sheet hover:text-ink"><X size={20} /></button>}
+        {cancel && !locked && <button type="button" onClick={cancel} aria-label="Fechar" className="rounded-full p-2 text-muted hover:bg-sheet hover:text-ink"><X size={20} /></button>}
       </div>
 
-      <div className="space-y-6 rounded-2xl border border-line bg-sheet p-5 sm:p-6">
-        <fieldset disabled={!!sending || !!missed} className="min-w-0 space-y-6 disabled:opacity-60">
+      <div data-tour="batch-steps"><Steps current={step} onSelect={setStep} disabled={locked} steps={[
+        { label: "Relatórios", state: missing(FILES) ? "pending" : "ok", hint: source ? `os ${total} da rodada ${source.round}` : missing(FILES) ? (found.length ? "passa do limite" : "escolha os arquivos") : plural(total, "relatório") },
+        { label: "Pedido e modelo", state: missing(REQUEST) ? "pending" : "ok", hint: missing(REQUEST) ? "falta preencher" : simulated ? "modo simulado" : modelName(body.main_model) },
+        { label: "Reaproveitamento", state: "neutral", hint: simulated ? "não se aplica" : refresh ? "chama de novo" : "usa o que há guardado" },
+        { label: "Revisar e executar", state: first.length ? "pending" : "ok", hint: first.length ? plural(problems.length, "pendência") : "tudo pronto" },
+      ]} /></div>
+
+      <div className="mt-4 space-y-6 rounded-2xl border border-line bg-sheet p-5 sm:p-6">
+        <fieldset disabled={locked} className="min-w-0 space-y-6 disabled:opacity-60">
+          {step === FILES && source && (
+            <div className="text-sm"><p><b>{plural(total, "relatório")}</b>, os mesmos da rodada {source.round}. Para mudar os arquivos, crie outro backtest.</p>
+              <ul className="mt-2 max-h-72 divide-y divide-line/70 overflow-y-auto rounded-lg border border-line text-[13px]">{source.items.map((i) => <li key={i.id} className="flex items-center gap-2 px-2.5 py-1.5">{i.photos.length ? <Images size={16} className="shrink-0 text-blueprint" /> : <FileText size={16} className="shrink-0 text-bad" />}<span className="min-w-0 flex-1 truncate"><span className="text-muted">{i.folder && `${i.folder}/`}</span>{i.file}</span>{!i.comparison_id && <span className="shrink-0 text-bad">não foi lido</span>}</li>)}</ul></div>
+          )}
+          {step === FILES && !source && (<>
           <div data-tour="batch-folder">
             <div onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}
               className={`flex min-h-40 flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-6 text-center transition-colors ${over ? "border-blueprint bg-blueprint-soft" : "border-line bg-paper/50"}`}>
@@ -183,10 +235,46 @@ export function NewBatch({ config, models, created, cancel }: Props) {
               </div>
             )}
           </div>
-          <PromptBox value={prompt} onChange={setPrompt} presets={config.presets} onSubmit={submit} />
-          <label className="block text-sm"><span className="font-semibold">Nome do lote</span> <span className="text-[12px] text-muted">opcional; vira o nome da base</span>
+          <label className="block text-sm"><span className="font-semibold">Nome do backtest</span> <span className="text-[12px] text-muted">opcional; vira o nome da base</span>
             <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Ex.: Pintura de agências, dezembro" className="mt-1 block w-full max-w-md rounded-lg border border-line px-3 py-1.5 outline-none focus:border-blueprint" />
           </label>
+          </>)}
+          {step === REQUEST && (<>
+            <PromptBox value={prompt} onChange={setPrompt} presets={config.presets} onSubmit={() => setStep(REVIEW)} action="revisa" />
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">Provedor</span>
+                <ProviderPicker config={config} value={provider} disabled={locked} onChange={(id) => { const c = findChoice(config, id); setProvider(id); if (c) { setMain(c.main); setFast(c.fast); } }} /></div>
+              <div className="flex flex-wrap items-center gap-2"><span className="flex items-center gap-1 text-sm font-semibold">Modelos <InfoTip text={<><b>Principal</b>: compara cada grupo.<br /><b>Rápido</b>: forma os grupos e escreve a conclusão.</>} /></span>
+                <ModelCombobox label="Principal" value={main} onChange={setMain} options={options} defaultId={choice?.main} defaultProvider={provider || undefined} availableProviders={config.keyed_providers} hint="Compara cada grupo: prefira o modelo mais capaz." />
+                <ModelCombobox label="Rápido" value={fast} onChange={setFast} options={options} defaultId={choice?.fast} defaultProvider={provider || undefined} availableProviders={config.keyed_providers} hint="Grupos e conclusão: um modelo mais barato costuma bastar." /></div>
+              <label className="flex flex-wrap items-center gap-2 text-sm"><span className="flex items-center gap-1 font-semibold">Esforço <InfoTip text="Quanto o modelo pensa antes de responder. Mais esforço custa mais e demora mais. Nem todo modelo aceita." /></span>
+                <select value={effort} onChange={(e) => setEffort(e.target.value)} className="rounded-lg border border-line bg-sheet px-2.5 py-1.5">{Object.entries(EFFORT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+              {missing(REQUEST) && prompt.trim().length >= 3 && <p className="text-sm text-bad">{missing(REQUEST)}.</p>}
+            </div>
+          </>)}
+          {step === REUSE && (simulated ? <p className="text-sm text-muted">No modo simulado, nenhum modelo é chamado e nenhuma resposta fica guardada.</p> : (
+            <div role="radiogroup" aria-label="Respostas guardadas" className="grid gap-3 sm:grid-cols-2">
+              {reuseOption(false, Database, "Usar as respostas guardadas", "Se as mesmas fotos já foram analisadas com este pedido e este modelo, a resposta volta na hora e sem custo. Só o que falta é chamado.")}
+              {reuseOption(true, RefreshCw, "Chamar o modelo de novo", "Todas as chamadas são feitas e pagas. Serve para ver quanto a resposta varia de uma vez para outra. Repetir um relatório que falhou paga de novo também os grupos dele que já estavam prontos.")}
+              {unchanged && !refresh && <InfoBox tone="tip" className="sm:col-span-2" title={`Nada mudou desde a rodada ${source!.round}`}>Pedido, modelos, esforço e instruções são os mesmos: as respostas guardadas voltam iguais. Mude algo no passo 2 ou chame o modelo de novo.</InfoBox>}
+            </div>
+          ))}
+          {step === REVIEW && (
+            <dl className="divide-y divide-line/70 text-sm">
+              {([
+                ["Relatórios", source ? `${total}, os mesmos da rodada ${source.round}` : found.length ? `${total}, em ${plural(found.length, "arquivo")}` : "nenhum"],
+                ["Nome", source?.title ?? (title.trim() || "pela data de hoje")],
+                ["Pedido", prompt.trim() || "vazio"],
+                ["Modelos", simulated ? "modo simulado, nenhum modelo é chamado" : `${modelName(body.main_model)} (principal) e ${modelName(body.fast_model)} (rápido)`],
+                ["Esforço", EFFORT[effort] ?? effort],
+                ["Respostas guardadas", simulated ? "não se aplica" : refresh ? "não usa: todas as chamadas são pagas" : unchanged ? "usa, e nada mudou desde a rodada anterior" : "usa, quando há"],
+                ...(source && source.mode === "api" ? [["Rodada anterior", `custou ${brl(source.items.reduce((s, i) => s + i.cost_brl, 0))}${source.elapsed_s ? ` e levou ${duration(source.elapsed_s)}` : ""}`]] : []),
+              ] as [string, string][]).map(([k, v]) => <div key={k} className="grid gap-x-4 py-2 sm:grid-cols-[11rem_minmax(0,1fr)]"><dt className="text-muted">{k}</dt><dd className="whitespace-pre-line [overflow-wrap:anywhere]">{v}</dd></div>)}
+            </dl>
+          )}
+          {step === REVIEW && problems.length > 0 && (
+            <InfoBox tone="tip" title="Falta resolver"><ul className="mt-1 space-y-1">{problems.map((p) => <li key={p.text}>{p.step === REVIEW ? `${p.text}.` : <button type="button" onClick={() => setStep(p.step)} className="text-left underline decoration-line underline-offset-2 hover:text-blueprint">{p.text}</button>}</li>)}</ul></InfoBox>
+          )}
         </fieldset>
 
         {error && <p role="alert" className="rounded-lg border border-bad/30 bg-[#fbefed] px-3 py-2 text-sm text-bad">{error}</p>}
@@ -196,7 +284,7 @@ export function NewBatch({ config, models, created, cancel }: Props) {
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={() => upload(missed.id, missed.files)} className="flex items-center gap-1.5 rounded-lg bg-blueprint px-3 py-1.5 font-semibold text-white"><RotateCcw size={14} /> Enviar de novo</button>
               <button type="button" onClick={() => begin(missed.id)} className="rounded-lg border border-line bg-sheet px-3 py-1.5 font-medium">Analisar sem eles</button>
-              <button type="button" onClick={stop} className="rounded-lg px-3 py-1.5 text-muted hover:text-bad">Desistir do lote</button>
+              <button type="button" onClick={stop} className="rounded-lg px-3 py-1.5 text-muted hover:text-bad">Desistir do backtest</button>
             </div>
           </InfoBox>
         )}
@@ -210,10 +298,13 @@ export function NewBatch({ config, models, created, cancel }: Props) {
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3">
-                <Tooltip content={problem}>
-                  <button type="button" data-tour="batch-run" onClick={submit} disabled={!!problem} className={`${button} bg-blueprint text-white shadow-sm hover:bg-[#1d44a0] disabled:pointer-events-none disabled:opacity-50`}><Play size={17} /> {found.length ? `Analisar ${plural(reports.length, "relatório")}` : "Analisar"}</button>
-                </Tooltip>
-                <span className="min-w-0 flex-1 basis-60 text-[13px] text-muted">{problem ? `${problem}.` : config.mode === "simulated" ? "Modo simulado: nenhum modelo é chamado." : `Com ${modelName(models.main)}. Cada grupo de fotos de cada relatório é uma chamada paga.`}</span>
+                {step > FILES && <button type="button" disabled={starting} onClick={() => setStep(step - 1)} className="flex items-center gap-1.5 rounded-lg border border-line px-3.5 py-2 text-sm font-medium hover:border-blueprint hover:text-blueprint"><ArrowLeft size={16} /> Voltar</button>}
+                {step < REVIEW ? (
+                  <button type="button" data-tour="batch-run" disabled={!!missing(step)} onClick={() => setStep(step + 1)} className="ml-auto flex items-center gap-1.5 rounded-lg bg-blueprint px-4 py-2 font-semibold text-white shadow-sm hover:bg-[#1d44a0] disabled:opacity-50">Avançar <ArrowRight size={17} /></button>
+                ) : (<>
+                  <span className="min-w-0 flex-1 basis-60 text-[13px] text-muted">{simulated ? "Modo simulado: nenhum modelo é chamado." : `Cada grupo de fotos de cada relatório é uma chamada ao modelo, paga${refresh ? "" : " se não houver resposta guardada"}.`}</span>
+                  <button type="button" disabled={!!problems.length || starting} onClick={submit} className="flex items-center gap-2 rounded-lg bg-blueprint px-4 py-2 font-semibold text-white shadow-sm hover:bg-[#1d44a0] disabled:opacity-50">{starting ? <Loader2 size={17} className="animate-spin" /> : <Play size={17} />} Executar {source ? "rodada" : plural(total, "relatório")}</button>
+                </>)}
               </div>
             )}
           </div>

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .ingest import caption_groups
-from .models import Batch, Comparison, ComparisonDetail, ComparisonSummary, Run, RunSummary
+from .models import Batch, CallTrace, Comparison, ComparisonDetail, ComparisonSummary, LogLine, Run, RunSummary
 
 LEVELS = ["none", "minor", "moderate", "major"]
 
@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS runs_by_comparison ON runs (comparison_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS batch_calls (batch_id TEXT NOT NULL, id TEXT NOT NULL, doc TEXT NOT NULL, UNIQUE (batch_id, id));
+CREATE TABLE IF NOT EXISTS batch_log (n INTEGER PRIMARY KEY, batch_id TEXT NOT NULL, doc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS log_by_batch ON batch_log (batch_id, n);
 """
 
 
@@ -50,9 +53,13 @@ class Store:
         with closing(self._connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+        # com uma conexão sempre aberta, fechar as outras não obriga o SQLite a refazer o arquivo a cada gravação
+        self._open = self._connect()
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self._file, timeout=15)
+        db = sqlite3.connect(self._file, timeout=15)
+        db.execute("PRAGMA synchronous=NORMAL")  # no modo WAL, não corrompe; só a última gravação se perde se faltar energia
+        return db
 
     def _write(self, sql: str, *args: Any) -> None:
         with self._lock, closing(self._connect()) as db, db:
@@ -81,7 +88,7 @@ class Store:
         return ComparisonDetail(**c.model_dump(), runs=[summarize(r) for r in self.runs(comparison_id)], caption_groups=groups)
 
     def summaries(self) -> list[ComparisonSummary]:
-        """As comparações avulsas; as de um lote aparecem no lote."""
+        """As comparações avulsas; as de um backtest aparecem nele."""
         by_comparison: dict[str, list[Run]] = defaultdict(list)
         for run in self.runs():
             by_comparison[run.comparison_id].append(run)
@@ -114,7 +121,7 @@ class Store:
         self._write("DELETE FROM comparisons WHERE id = ?", comparison_id)
         shutil.rmtree(self.path(comparison_id), ignore_errors=True)
 
-    # ------------------------------------------------------------------ lotes
+    # ------------------------------------------------------------------ backtests
     def save_batch(self, b: Batch) -> None:
         self._write(
             "INSERT INTO batches VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc",
@@ -125,16 +132,48 @@ class Store:
         docs = self._docs("SELECT doc FROM batches WHERE id = ?", batch_id)
         return Batch.model_validate_json(docs[0]) if docs else None
 
+    def has_batch(self, batch_id: str) -> bool:
+        """Como `batch`, sem ler o documento, que pode ser grande."""
+        return bool(self._docs("SELECT 1 FROM batches WHERE id = ?", batch_id))
+
     def batches(self) -> list[Batch]:
         """Do mais novo para o mais antigo."""
         return [Batch.model_validate_json(d) for d in self._docs("SELECT doc FROM batches ORDER BY created_at DESC")]
 
     def delete_batch(self, batch_id: str) -> None:
-        """Apaga só o lote e os PDFs ainda não lidos; as comparações dele são apagadas por `delete`."""
+        """Apaga só a rodada, o acompanhamento e os PDFs ainda não lidos; as comparações são apagadas por `delete`."""
+        for table in ("batch_calls", "batch_log"):
+            self._write(f"DELETE FROM {table} WHERE batch_id = ?", batch_id)
         self._write("DELETE FROM batches WHERE id = ?", batch_id)
         shutil.rmtree(self.batches_folder / batch_id, ignore_errors=True)
 
+    def rounds(self, group: str) -> list[Batch]:
+        """As rodadas de um backtest, da primeira à última."""
+        return sorted((b for b in self.batches() if b.root == group), key=lambda b: b.round)
+
+    def save_call(self, batch_id: str, call: CallTrace) -> None:
+        self._write(
+            "INSERT INTO batch_calls VALUES (?, ?, ?) ON CONFLICT (batch_id, id) DO UPDATE SET doc = excluded.doc",
+            batch_id, call.id, call.model_dump_json(),
+        )  # fmt: skip
+
+    def calls(self, batch_id: str) -> list[CallTrace]:
+        """As chamadas da rodada, na ordem em que entraram na fila."""
+        docs = self._docs("SELECT doc FROM batch_calls WHERE batch_id = ? ORDER BY rowid", batch_id)
+        return [CallTrace.model_validate_json(d) for d in docs]
+
+    def add_log(self, batch_id: str, line: LogLine) -> None:
+        self._write("INSERT INTO batch_log (batch_id, doc) VALUES (?, ?)", batch_id, line.model_dump_json())
+
+    def log(self, batch_id: str, limit: int) -> list[LogLine]:
+        """As últimas linhas do log, da mais antiga para a mais nova."""
+        docs = self._docs("SELECT doc FROM batch_log WHERE batch_id = ? ORDER BY n DESC LIMIT ?", batch_id, limit)
+        return [LogLine.model_validate_json(d) for d in reversed(docs)]
+
     # ------------------------------------------------------------------ análises
+    def delete_run(self, run_id: str) -> None:
+        self._write("DELETE FROM runs WHERE id = ?", run_id)
+
     def save_run(self, run: Run) -> None:
         self._write(
             "INSERT INTO runs VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status, doc = excluded.doc",

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lote e base em Excel | Comparador de Imagens</title>
-<meta name="description" content="Como analisar vários relatórios e gerar a planilha para o time de negócios.">
+<title>Backtest e base em Excel | Comparador de Imagens</title>
+<meta name="description" content="Como analisar vários relatórios, acompanhar a execução, comparar rodadas e gerar a planilha para o time de negócios.">
 <link rel="icon" href="assets/icone.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/estilo.css">
 <script src="assets/busca.js" defer></script>
@@ -25,16 +25,16 @@
 <li><a href="como-a-comparacao-funciona.html">Como a comparação funciona</a></li>
 <li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
 <li><a href="como-ler-o-resultado.html">Como ler o resultado</a></li>
-<li><a href="lote-e-base-em-excel.html" aria-current="page">Lote e base em Excel</a></li>
+<li><a href="lote-e-base-em-excel.html" aria-current="page">Backtest e base em Excel</a></li>
 <li><a href="configuracao-e-operacao.html">Configuração e operação</a></li>
 </ul>
 </nav>
 <aside class="nesta" aria-label="Nesta página" hidden></aside>
 <main class="texto" id="conteudo">
-<h1>Lote e base em Excel</h1>
-<p>O lote analisa vários relatórios com o <strong>mesmo pedido</strong> e reúne tudo numa planilha para o time de negócios.</p>
+<h1>Backtest e base em Excel</h1>
+<p>O backtest analisa vários relatórios com o <strong>mesmo pedido</strong>, mostra a execução ao vivo e reúne tudo numa planilha para o time de negócios. Os mesmos relatórios podem ser analisados em várias <strong>rodadas</strong>, com outro modelo ou outro pedido, para comparar os resultados.</p>
 <figure>
-<button class="foto" type="button" aria-label="Ampliar: Tela do lote com o resumo por parecer e a lista de relatórios"><img src="imagens/lote.jpg" alt="Tela do lote com o resumo por parecer e a lista de relatórios" width="1200" height="1256" loading="lazy"></button>
+<button class="foto" type="button" aria-label="Ampliar: Tela do backtest com o resumo por parecer e a lista de relatórios"><img src="imagens/lote.jpg" alt="Tela do backtest com o resumo por parecer e a lista de relatórios" width="1200" height="1256" loading="lazy"></button>
 <figcaption>Os números no topo também filtram a lista. Cada relatório abre no comparador visual.</figcaption>
 </figure>
 <h2 id="o-que-conta-como-um-relatorio">O que conta como um relatório</h2>
@@ -45,21 +45,53 @@
 </ul>
 <p>Para ter um relatório por atendimento, use uma pasta para cada um. Nomes com o local e o momento, como <code>hall_antes.jpg</code> e <code>hall_depois.jpg</code>, ajudam a acertar a ordem.</p>
 <h2 id="como-rodar">Como rodar</h2>
-<p><strong>Pelo painel:</strong> na seção <em>Lote</em>, escolha arquivos ou uma pasta, ou arraste para a tela. Confira a lista, escolha o pedido e analise. Depois do envio, a página pode ser fechada.</p>
+<p><strong>Pelo painel:</strong> na seção <em>Backtest</em>, o envio tem quatro passos. A marca em cada um mostra se falta algo.</p>
+<ol>
+<li><strong>Relatórios.</strong> Escolha arquivos ou uma pasta, ou arraste para a tela, e confira a lista. Dê um nome, que vira o nome da base.</li>
+<li><strong>Pedido e modelo.</strong> Um pedido só para todos os relatórios. Provedor, modelos e esforço valem para esta rodada e não mudam os da seção Análise.</li>
+<li><strong>Reaproveitamento.</strong> <em>Usar as respostas guardadas</em> é o padrão: o que já foi respondido com as mesmas fotos, pedido e modelo volta sem custo. <em>Chamar o modelo de novo</em> paga todas as chamadas e serve para ver quanto a resposta varia.</li>
+<li><strong>Revisar e executar.</strong> O resumo das escolhas e as pendências que impedem o início.</li>
+</ol>
+<p>Depois do envio, a página pode ser fechada.</p>
 <p><strong>Pelo terminal:</strong></p>
-<div class="codigo"><pre tabindex="0"><code>python main.py --batch C:\relatorios\dezembro
-python main.py --batch C:\relatorios\dezembro --output base.xlsx --prompt &quot;A pintura foi concluída?&quot;
+<div class="codigo"><pre tabindex="0"><code>python main.py --backtest C:\relatorios\dezembro
+python main.py --backtest C:\relatorios\dezembro --output base.xlsx --prompt &quot;A pintura foi concluída?&quot;
 </code></pre></div>
-<p>O Excel vai para <code>output/lotes/</code>, e o lote também aparece no painel. Sem <code>--prompt</code>, vale o pedido pronto &quot;Serviço executado&quot;.</p>
+<p>O Excel vai para <code>output/lotes/</code>, e a execução também aparece no painel, com o acompanhamento. Sem <code>--prompt</code>, vale o pedido pronto &quot;Serviço executado&quot;.</p>
 <h2 id="durante-a-execucao">Durante a execução</h2>
+<figure>
+<button class="foto" type="button" aria-label="Ampliar: Execução ao vivo, com as etapas, os totais, a linha do tempo das chamadas e o log"><img src="imagens/execucao.jpg" alt="Execução ao vivo, com as etapas, os totais, a linha do tempo das chamadas e o log" width="1200" height="1000" loading="lazy"></button>
+<figcaption>Execução no modo simulado. Cada barra é uma chamada ao modelo: a parte cinza é a espera na fila.</figcaption>
+</figure>
+<p>A tela mostra:</p>
+<ul>
+<li><strong>Etapas:</strong> quantos relatórios estão na fila, lendo as fotos, formando grupos, comparando, concluindo e terminados.</li>
+<li><strong>Totais:</strong> tempo e previsão do que falta, chamadas feitas, respostas reaproveitadas, tokens e custo até agora. A previsão aparece depois de dois relatórios e melhora com o andamento.</li>
+<li><strong>Linha do tempo:</strong> as chamadas em andamento e as 40 últimas, com a opção de ver todas.</li>
+<li><strong>Log:</strong> o que aconteceu, com horário. Dá para ver só avisos e falhas.</li>
+</ul>
+<p>Tudo fica gravado e continua disponível depois que a rodada termina. Nas outras seções, o menu mostra o andamento.</p>
 <ul>
 <li><strong>Um relatório com erro não para os outros.</strong> Ele continua na base, com o motivo.</li>
-<li><strong>Parar</strong> deixa terminar os que estão em análise. <em>Continuar</em> retoma só o que falta.</li>
-<li><strong>Repetir os que falharam</strong> não refaz o que está pronto. Num relatório com parte dos grupos prontos, as respostas gravadas são reaproveitadas sem novo custo.</li>
-<li><strong>Se o servidor cair</strong>, o lote fica &quot;Interrompido&quot;. O que terminou está salvo.</li>
-<li><strong>Analisar de novo</strong> um relatório atualiza a linha dele no lote e na base.</li>
+<li><strong>Interromper</strong> deixa terminar os que estão em análise. <em>Continuar</em> retoma só o que falta.</li>
+<li><strong>Repetir os que falharam</strong> não refaz o que está pronto. Num relatório com parte dos grupos prontos, as respostas gravadas são reaproveitadas sem novo custo. A exceção é a rodada que chama o modelo de novo: nela, esses grupos também são pagos outra vez.</li>
+<li><strong>Se o servidor cair</strong>, a rodada fica &quot;Parou no meio&quot;. O que terminou está salvo.</li>
+<li><strong>Analisar de novo</strong> um relatório atualiza a linha dele na rodada em que foi aberto e na base dela.</li>
 </ul>
-<p>Roda um lote por vez, com até 200 relatórios.</p>
+<p>Roda uma rodada por vez, com até 200 relatórios.</p>
+<h2 id="rodadas">Rodadas</h2>
+<p><strong>Nova rodada</strong> analisa os mesmos relatórios com outro pedido, modelo ou esforço. Nada é enviado nem lido de novo, e a revisão mostra quanto a rodada anterior custou. Mude uma coisa por vez para saber o que causou a diferença.</p>
+<p><strong>Comparar rodadas</strong> põe duas lado a lado:</p>
+<ul>
+<li>o que mudou na configuração, inclusive a versão das instruções do sistema;</li>
+<li>pareceres, mudanças encontradas, falhas, tempo e custo;</li>
+<li>em quantos relatórios o parecer foi o mesmo e a lista dos que mudaram, com link para cada análise.</li>
+</ul>
+<p>Os locais são comparados um a um quando as duas rodadas formaram os grupos com as mesmas fotos. Se formaram grupos diferentes, a tela avisa.</p>
+<blockquote>
+<p><strong>Concordar não é acertar.</strong> Duas rodadas podem errar juntas. O painel não compara com uma resposta certa: comece a conferir, nas fotos, pelos relatórios em que elas divergem.</p>
+</blockquote>
+<p>Apagar uma rodada apaga só as análises dela. As fotos saem quando a última rodada é apagada.</p>
 <h2 id="a-base-em-excel">A base em Excel</h2>
 <div class="tabela">
 <table>
@@ -73,7 +105,7 @@ python main.py --batch C:\relatorios\dezembro --output base.xlsx --prompt &quot;
 <tbody><tr>
 <td><strong>Resumo</strong></td>
 <td>Indicador</td>
-<td>Pedido, totais por parecer, falhas, quantos conferir e como ler</td>
+<td>Backtest, rodada, pedido, totais por parecer, falhas, quantos conferir e como ler</td>
 </tr>
 <tr>
 <td><strong>Relatórios</strong></td>
@@ -92,7 +124,7 @@ python main.py --batch C:\relatorios\dezembro --output base.xlsx --prompt &quot;
 </tr>
 </tbody></table>
 </div>
-<p>A coluna <strong>Nº do relatório</strong> liga as três últimas abas. Custos ficam só no painel. Uma base baixada antes do fim ou feita no modo simulado avisa isso no topo do Resumo.</p>
+<p>Cada rodada tem a sua base. A coluna <strong>Nº do relatório</strong> liga as três últimas abas. Custos ficam só no painel. Uma base baixada antes do fim ou feita no modo simulado avisa isso no topo do Resumo.</p>
 <h2 id="a-coluna-conferir">A coluna Conferir?</h2>
 <p>Fica como <strong>Sim</strong> quando há pelo menos um destes motivos, descritos na coluna ao lado:</p>
 <ul>

@@ -5,7 +5,8 @@ GET    /api/comparisons · POST /api/comparisons (arquivos) · GET|DELETE /api/c
 GET    /api/comparisons/{id}/files/{images|pairs|original}/{nome}
 POST   /api/comparisons/{id}/runs · GET /api/runs/{id} · POST /api/runs/{id}/cancel
 GET    /api/batches · POST /api/batches · GET|DELETE /api/batches/{id} · POST /api/batches/{id}/files (um arquivo)
-POST   /api/batches/{id}/{start|retry|cancel} · GET /api/batches/{id}/results.xlsx
+POST   /api/batches/{id}/{start|retry|cancel} · GET /api/batches/{id}/{progress|results.xlsx}
+POST   /api/batches/{id}/rounds (outra rodada com os mesmos relatórios)
 GET    /api/metrics
 """
 
@@ -26,9 +27,9 @@ from llm_gateway import split_model
 from pydantic import BaseModel
 
 from . import spreadsheet
-from .batch import BatchError, BatchManager, BatchRequest, summarize_batch
+from .batch import BatchError, BatchManager, BatchRequest, RoundRequest, summarize_batch
 from .ingest import IngestError, ingest, safe_name
-from .models import Batch, BatchItem, BatchSummary, Comparison, ComparisonDetail, ComparisonSummary, Run
+from .models import Batch, BatchItem, BatchProgress, BatchSummary, Comparison, ComparisonDetail, ComparisonSummary, Run
 from .runs import RunError, RunManager, RunRequest
 from .settings import KEY_ENV_VAR, ROOT, Preset, Settings, has_credentials
 from .store import Store
@@ -245,11 +246,11 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
     def cancel(run_id: str) -> None:
         manager.cancel(run_id)
 
-    # ------------------------------------------------------------------ lotes
+    # ------------------------------------------------------------------ backtests (batches)
     def batch(batch_id: str) -> Batch:
         b = store.batch(batch_id)
         if b is None:
-            raise HTTPException(404, "Lote não encontrado.")
+            raise HTTPException(404, "Backtest não encontrado.")
         return b
 
     @app.get("/api/batches")
@@ -259,7 +260,7 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
 
     @app.post("/api/batches")
     def create_batch(request: BatchRequest) -> Batch:
-        """Abre o lote; depois vêm os PDFs e as fotos (um por requisição) e o início."""
+        """Abre o backtest; depois vêm os PDFs e as fotos (um por requisição) e o início."""
         try:
             return batches.create(request)
         except BatchError as e:
@@ -273,6 +274,20 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
             return await run_in_threadpool(batches.add_file, batch_id, path or file.filename or "arquivo", data)
         except BatchError as e:
             raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/batches/{batch_id}/rounds")  # antes de {action}, que recusaria o nome
+    def new_round(batch_id: str, request: RoundRequest) -> Batch:
+        """Outra rodada com os mesmos relatórios, já começada."""
+        batch(batch_id)
+        try:
+            return batches.new_round(batch_id, request)
+        except BatchError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.get("/api/batches/{batch_id}/progress")
+    def batch_progress(batch_id: str, every_call: bool = False) -> BatchProgress:
+        batch(batch_id)
+        return batches.progress(batch_id, every_call)
 
     @app.post("/api/batches/{batch_id}/{action}")
     def run_batch(batch_id: str, action: Literal["start", "retry", "cancel"]) -> Batch:
@@ -304,7 +319,8 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
             content = spreadsheet.build(b, store)
         except ImportError as e:
             raise HTTPException(501, "Falta o pacote openpyxl no servidor: rode pip install -r requirements.txt.") from e
-        name = quote(f"base_{safe_name(b.title.replace('/', '-'), set())}.xlsx")
+        suffix = f"_rodada{b.round}" if b.round > 1 else ""
+        name = quote(f"base_{safe_name(b.title.replace('/', '-'), set())}{suffix}.xlsx")
         headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"}
         kind = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         return Response(content, media_type=kind, headers=headers)

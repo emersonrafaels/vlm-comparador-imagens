@@ -4,7 +4,7 @@ Recebe duas ou mais imagens do mesmo lugar (antes, durante e depois) ou um PDF c
 
 Nasceu do Atest.AI: aproveita o painel em React (visual, navegação, visualizador, tour, exportações) e as bibliotecas de chamada a modelos e de imagem.
 
-A documentação do produto (como a comparação funciona, agentes e prompts, leitura do resultado, lote e operação) está em [docs/index.html](docs/index.html): baixe o projeto e abra o arquivo no navegador.
+A documentação do produto (como a comparação funciona, agentes e prompts, leitura do resultado, backtest e operação) está em [docs/index.html](docs/index.html): baixe o projeto e abra o arquivo no navegador.
 
 ## Como rodar
 
@@ -25,11 +25,11 @@ python main.py --compare antes.jpg depois.jpg --prompt "A pintura foi concluída
 python main.py --compare relatorio.pdf
 ```
 
-Uma pasta inteira de PDFs e fotos, com o resultado em Excel (aparece também na seção Lote do painel):
+Uma pasta inteira de PDFs e fotos, com o resultado em Excel (aparece também na seção Backtest do painel):
 
 ```bash
-python main.py --batch C:\relatorios\dezembro                       # grava em output/lotes/
-python main.py --batch C:\relatorios\dezembro --output base.xlsx --prompt "A pintura foi concluída?"
+python main.py --backtest C:\relatorios\dezembro                    # grava em output/lotes/
+python main.py --backtest C:\relatorios\dezembro --output base.xlsx --prompt "A pintura foi concluída?"
 ```
 
 Em [exemplos/](exemplos/README.md) há seis comparações prontas (obras e ATMs, imagens sintéticas), uma delas com fotos do durante, quatro PDFs e o gabarito do que mudou em cada um.
@@ -44,7 +44,7 @@ O painel já vai compilado em `panel/dist`. Para mexer nele: `cd panel && npm ci
 - **Conferir o que foi lido**: a aba "Imagens e pedido" mostra, só para leitura, o pedido, os grupos e as fotos na ordem do documento, com seção, legenda e página.
 - **Mostrar só o que interessa**: cada parte da página recolhe e expande pelo título, ou todas de uma vez em "Recolher tudo". Tudo começa expandido, e a escolha fica lembrada no navegador.
 - **Saber se o serviço foi executado**: cada grupo recebe um parecer (executado, parcial, não executado, não dá para confirmar), com o motivo e as pendências.
-- **Rodar em lote**: uma pasta com vários PDFs, o mesmo pedido para todos e uma base em Excel no fim (veja abaixo).
+- **Backtest**: uma pasta com vários PDFs, o mesmo pedido para todos, a execução ao vivo e uma base em Excel no fim. Dá para repetir com outro modelo ou pedido e comparar as rodadas (veja abaixo).
 - **Comparar com os olhos**: lado a lado com zoom sincronizado, cortina, sobreposição, alternância e mapa de diferenças, com tela cheia.
 - **Ler as mudanças** com tipo, relevância, confiança e o lugar na foto, separadas do que é só ângulo ou luz.
 - **Exportar** em PDF, HTML ou JSON e acompanhar volume, custo e tempo na seção Operação.
@@ -62,17 +62,28 @@ O limite de fotos por grupo é `max_group_images`, em `config/settings.toml`. Ca
 
 Se um grupo falha, os outros continuam. Sem pontos em comum suficientes entre as fotos, o painel avisa que não alinhou e o modo certo é o lado a lado. O mapa de diferenças mede pixels: sombra, reflexo e pessoas também aparecem nele.
 
-## Lote
+## Backtest
 
-Na seção **Lote**, use **Escolher arquivos** (PDFs e imagens, um ou vários) ou **Escolher pasta** (as subpastas entram também), ou arraste tudo para a tela. Dá para somar várias escolhas. Confira a lista e analise. Cada relatório abre como qualquer comparação, com o comparador visual.
+Na seção **Backtest**, o envio tem quatro passos:
+
+1. **Relatórios**: use **Escolher arquivos** (PDFs e imagens, um ou vários) ou **Escolher pasta** (as subpastas entram também), ou arraste tudo para a tela. Dá para somar várias escolhas.
+2. **Pedido e modelo**: o pedido vale para todos os relatórios. Provedor, modelos e esforço são deste backtest e não mudam os da Análise.
+3. **Reaproveitamento**: usar as respostas guardadas, sem custo quando fotos, pedido e modelo são os mesmos, ou chamar o modelo de novo.
+4. **Revisar e executar**: o resumo e o que falta resolver.
+
+Cada relatório abre como qualquer comparação, com o comparador visual.
 
 - **Cada PDF** vira um relatório.
 - **As fotos de uma mesma pasta** viram um relatório só, com até `max_images` fotos; dentro dele, os grupos por local são formados como na análise avulsa. As fotos escolhidas uma a uma formam juntas o relatório "Fotos avulsas". Para um relatório por atendimento, separe as fotos em uma pasta para cada um. Nomes com o momento (`hall_antes.jpg`, `hall_depois.jpg`) ajudam a acertar a ordem.
 
 - Um arquivo com problema não para os outros e continua na base, com o motivo da falha.
-- Dá para parar, continuar e repetir só o que falhou. O que está pronto não é refeito nem cobrado de novo. Se o servidor cair, o lote fica "Interrompido" até alguém continuar.
-- Depois do envio, a página pode ser fechada: a análise segue no servidor.
-- Se um relatório saiu errado, abra-o e use **Analisar de novo**; a linha dele no lote e na base é atualizada.
+- Dá para parar, continuar e repetir só o que falhou. O que está pronto não é refeito nem cobrado de novo. Se o servidor cair, a rodada fica "Parou no meio" até alguém continuar.
+- Depois do envio, a página pode ser fechada: a execução segue no servidor.
+- Se um relatório saiu errado, abra-o e use **Analisar de novo**; a linha dele na rodada e na base é atualizada.
+
+Durante a execução, a tela mostra em que etapa está cada relatório, o tempo e a previsão, as chamadas ao modelo numa linha do tempo, os tokens, o custo e o log. Tudo fica gravado, inclusive do que roda pelo terminal.
+
+**Nova rodada** analisa os mesmos relatórios com outro pedido ou outro modelo, sem enviar nada de novo, e **Comparar rodadas** põe duas lado a lado: configuração, pareceres, custo, tempo e os relatórios em que o parecer mudou. Duas rodadas que concordam podem errar juntas: a comparação não mede acerto.
 
 O parecer do relatório é calculado a partir do parecer de cada grupo, sem passar pelo modelo:
 
@@ -85,7 +96,7 @@ O parecer do relatório é calculado a partir do parecer de cada grupo, sem pass
 
 A **base em Excel** tem quatro abas: Resumo, Relatórios (uma linha por PDF ou pasta de fotos), Grupos (uma por local comparado) e Mudanças (uma por mudança). A coluna **Conferir?** marca o que precisa do olhar de uma pessoa: não deu para confirmar, houve falha, as fotos podem não ser do mesmo lugar, a ordem parece errada ou a confiança é baixa. Custos ficam só no painel.
 
-São analisados `parallel_pdfs` relatórios ao mesmo tempo, cada um com até `parallel_pairs` grupos: 2 × 3 = 6 chamadas simultâneas no padrão. Se o provedor recusar por limite de uso, baixe esses números em `config/settings.toml`. O limite é de `max_batch_files` relatórios por lote, e roda um lote de cada vez.
+São analisados `parallel_pdfs` relatórios ao mesmo tempo, cada um com até `parallel_pairs` grupos: 2 × 3 = 6 chamadas simultâneas no padrão. Se o provedor recusar por limite de uso, baixe esses números em `config/settings.toml`. O limite é de `max_batch_files` relatórios por backtest, e roda uma rodada de cada vez.
 
 ## Configuração
 
@@ -103,7 +114,7 @@ As imagens enviadas, os resultados e o banco SQLite ficam em `data/`, fora do gi
 
 ```
 main.py            painel e linha de comando
-comparador/        ingest (arquivos e PDF), alignment (encaixe e pixels), analysis (etapas), batch (lote),
+comparador/        ingest (arquivos e PDF), alignment (encaixe e pixels), analysis (etapas), batch (backtest),
                    spreadsheet (base em Excel), llm, runs, store, api
 config/            configuração, prompts e chaves
 libs/              llm_gateway (provedores), imaging (PDF e imagem), obslog (log)

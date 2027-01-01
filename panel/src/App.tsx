@@ -1,7 +1,8 @@
 import { ArrowLeft, BarChart3, BookOpen, ChevronLeft, ChevronRight, Compass, Cpu, FlaskConical, FolderOpen, HelpCircle, Images, Loader2, Megaphone, RotateCcw, ScanSearch, Sparkles, SquareSplitHorizontal, StopCircle, Trash2, Wifi, WifiOff, X, XCircle, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type AppSettings, type Batch, type ComparisonDetail, type ComparisonSummary, type Run, type RunRequest } from "./api";
+import { api, type AppSettings, type Batch, type BatchSummary, type ComparisonDetail, type ComparisonSummary, type Run, type RunRequest } from "./api";
 import { AnalyzeDialog, type Draft } from "./components/AnalyzeDialog";
+import { isRunning } from "./components/BatchLive";
 import { BatchView } from "./components/BatchView";
 import { ComparisonList } from "./components/ComparisonList";
 import { ExportMenu } from "./components/ExportMenu";
@@ -41,7 +42,8 @@ export default function App() {
   const [run, setRun] = useState<Run | null>(null);
   const [tab, setTab] = useState<Tab>("input");
   const [view, setView] = useState<View>("analysis");
-  const [batch, setBatch] = useState<string | null>(null); // lote aberto; "new" = criando; null = o mais recente
+  const [batch, setBatch] = useState<string | null>(null); // rodada do backtest aberta; "new" = criando; null = a mais recente
+  const [live, setLive] = useState<BatchSummary | null>(null); // rodada em execução, mostrada no topo
   const [creating, setCreating] = useState(false);
   const [asking, setAsking] = useState(false); // janela "Analisar de novo"
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +117,7 @@ export default function App() {
       if (touched.current) return;
       if (hash.startsWith("L")) openBatch(hash);
       else {
-        // o endereço pode ser de um relatório de lote, que não está na lista
+        // o endereço pode ser de um relatório de backtest, que não está na lista
         const known = !hash || list.some((x) => x.id === hash) || await api.comparison(hash).then(() => true, () => false);
         const first = known && hash ? hash : list[0]?.id;
         if (touched.current) return;
@@ -152,6 +154,16 @@ export default function App() {
     return () => { alive = false; window.clearTimeout(timer); };
   }, [runId, running, reload]);
 
+  // rodada de backtest em execução: o andamento aparece no menu, em qualquer seção
+  const listed = useCallback((l: BatchSummary[]) => setLive(l.find(isRunning) ?? null), []);
+  useEffect(() => { api.batches().then(listed).catch(() => undefined); }, [listed]);
+  const following = live && view !== "batch" ? live.id : null; // lá, a própria tela atualiza
+  useEffect(() => {
+    if (!following) return;
+    const t = window.setInterval(() => api.batches().then(listed).catch(() => undefined), 4000);
+    return () => window.clearInterval(t);
+  }, [following, listed]);
+
   // outra comparação analisando em segundo plano: a lista se atualiza sozinha
   const background = items.some((c) => c.last?.status === "running" && c.id !== focus);
   useEffect(() => {
@@ -160,15 +172,16 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [background, reload]);
 
+  const round = run?.batch_id; // a análise refeita atualiza a rodada que está aberta
   const start = useCallback(async (id: string, r: RunRequest) => {
     setError(null); setStarting(true);
     try {
-      const started = await api.start(id, { ...r, main_model: withProvider(mainModel, provider), fast_model: withProvider(fastModel, provider) });
+      const started = await api.start(id, { ...r, batch_id: round, main_model: withProvider(mainModel, provider), fast_model: withProvider(fastModel, provider) });
       if (wanted.current === id) { setRun(started); setTab("result"); }
       const [, d] = await Promise.all([reload(), api.comparison(id)]);
       if (wanted.current === id) setDetail(d);
     } catch (e) { setError(message(e)); } finally { setStarting(false); }
-  }, [mainModel, fastModel, provider, reload]);
+  }, [mainModel, fastModel, provider, reload, round]);
 
   const created = async (c: ComparisonDetail, draft: Draft, analyze: boolean) => {
     wanted.current = c.id;
@@ -179,10 +192,10 @@ export default function App() {
   };
 
   const remove = async () => {
-    if (!detail || !window.confirm(`Apagar "${detail.title}", com as imagens e ${plural(detail.runs.length, "análise")}?${detail.batch_id ? " A linha dela também sai do lote." : ""} Não dá para desfazer.`)) return;
+    if (!detail || !window.confirm(`Apagar "${detail.title}", com as imagens e ${plural(detail.runs.length, "análise")}?${detail.batch_id ? " A linha dela sai de todas as rodadas do backtest." : ""} Não dá para desfazer.`)) return;
     try {
       await api.remove(detail.id);
-      if (detail.batch_id) { setFocus(null); setDetail(null); setRun(null); openBatch(detail.batch_id); return; }
+      if (detail.batch_id) { setFocus(null); setDetail(null); setRun(null); openBatch(round ?? detail.batch_id); return; }
       const list = await reload();
       if (list[0]) open(list[0].id); else create();
     } catch (e) { setError(message(e)); }
@@ -216,10 +229,11 @@ export default function App() {
             <div className="leading-tight"><h1 className="largo text-[20px] font-extrabold tracking-tight text-blueprint">Comparador de Imagens</h1><span className="hidden text-[12px] text-muted sm:block">O que mudou entre o antes e o depois</span></div>
           </div>
           <nav data-tour="nav" aria-label="Seções" className="flex rounded-xl bg-paper p-1 text-[14px]">
-            {([["analysis", "Análise", ScanSearch], ["batch", "Lote", FolderOpen], ["metrics", "Operação", BarChart3]] as const).map(([v, label, Icon]) => (
+            {([["analysis", "Análise", ScanSearch], ["batch", "Backtest", FolderOpen], ["metrics", "Operação", BarChart3]] as const).map(([v, label, Icon]) => (
               <button key={v} type="button" onClick={() => goTo(v)} aria-current={view === v ? "page" : undefined}
                 className={`relative flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors ${view === v ? "bg-sheet font-semibold text-blueprint shadow-sm" : "text-muted hover:text-ink"}`}><Icon size={16} aria-hidden />{label}
                 {v === "analysis" && running && <span className="pulso absolute right-1 top-1 size-2 rounded-full bg-blueprint" aria-label="análise em andamento" />}
+                {v === "batch" && live && <span className="ml-0.5 flex items-center gap-1 rounded-full bg-blueprint px-1.5 py-px text-[11px] font-semibold tabular-nums text-white" title={`${live.title}, rodada ${live.round}: em execução`}><Loader2 size={10} className="animate-spin" aria-hidden />{live.n_done + live.n_errors}/{live.n_items}</span>}
               </button>
             ))}
           </nav>
@@ -234,7 +248,7 @@ export default function App() {
             <HelpMenu open={helpOpen} setOpen={setHelpOpen} actions={{ welcome: () => setWelcomeOpen(true), tour: () => setTourOpen(true), glossary: () => setGlossaryOpen(true) }} />
           </div>
         </div>
-        {(view === "analysis" || view === "batch") && config && (
+        {view === "analysis" && config && (
           <div data-tour="models" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line/70 bg-paper/50 px-6 py-2 text-sm">
             <div className="flex items-center gap-2"><span className="flex items-center gap-1 text-[13px] text-muted">Provedor <InfoTip text={<>Quem responde às próximas análises. A lista fica em <code>config/settings.toml</code>, seção <code>[panel.providers]</code>.</>} /></span>
               <ProviderPicker config={config} value={provider} onChange={chooseProvider} disabled={busy} /></div>
@@ -252,7 +266,7 @@ export default function App() {
 
       <ErrorBoundary key={`${view} ${batch} ${focus}`}>
       {view === "batch" && config ? (
-        <BatchView config={config} models={chosen} focus={batch} setFocus={openBatch} openComparison={open} />
+        <BatchView config={config} models={chosen} focus={batch} setFocus={openBatch} openComparison={open} listed={listed} />
       ) : view === "metrics" ? (
         <main className="grade min-h-0 flex-1 overflow-y-auto"><OperationsView openRun={open} /></main>
       ) : (
@@ -262,7 +276,7 @@ export default function App() {
             {creating && config ? <NewComparison config={config} created={created} cancel={items.length ? () => open(items[0].id) : undefined} />
               : detail && config ? (
                 <div className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6">
-                  {detail.batch_id && <BatchBar id={detail.batch_id} comparison={detail.id} back={() => openBatch(detail.batch_id!)} open={open} />}
+                  {detail.batch_id && <BatchBar id={round ?? detail.batch_id} comparison={detail.id} back={() => openBatch(round ?? detail.batch_id!)} open={open} />}
                   <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 basis-72">
                       <p className="text-sm text-muted">{plural(detail.images.length, "imagem", "imagens")}{detail.pdfs.length > 0 && ` de ${detail.pdfs.join(", ")}`} · enviada em {when(detail.created_at)}</p>
@@ -327,17 +341,17 @@ function RunPicker({ detail, run, pick }: { detail: ComparisonDetail; run: Run; 
   );
 }
 
-/** Relatório aberto a partir de um lote: volta para ele ou passa ao vizinho. */
-function BatchBar({ id, comparison, back, open }: { id: string; comparison: string; back: () => void; open: (id: string) => void }) {
+/** Relatório aberto a partir de um backtest: volta para a rodada ou passa ao vizinho. */
+function BatchBar({ id, comparison, back, open }: { id: string; comparison: string; back: () => void; open: (id: string, run?: string) => void }) {
   const [batch, setBatch] = useState<Batch | null>(null);
   useEffect(() => { api.batch(id).then(setBatch).catch(() => setBatch(null)); }, [id, comparison]);
   const list = batch?.items.filter((i) => i.comparison_id) ?? [], k = list.findIndex((i) => i.comparison_id === comparison);
   const step = (to: number, label: string, Icon: LucideIcon) => (
-    <button type="button" disabled={!list[to]} onClick={() => open(list[to].comparison_id!)} aria-label={label} title={list[to]?.file ?? label} className="rounded-md border border-line bg-sheet p-1.5 hover:border-blueprint hover:text-blueprint disabled:pointer-events-none disabled:opacity-40"><Icon size={16} /></button>
+    <button type="button" disabled={!list[to]} onClick={() => open(list[to].comparison_id!, list[to].run_id ?? undefined)} aria-label={label} title={list[to]?.file ?? label} className="rounded-md border border-line bg-sheet p-1.5 hover:border-blueprint hover:text-blueprint disabled:pointer-events-none disabled:opacity-40"><Icon size={16} /></button>
   );
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-sheet px-3 py-2 text-sm">
-      <button type="button" onClick={back} className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 font-medium text-blueprint hover:bg-blueprint-soft"><ArrowLeft size={16} className="shrink-0" /><span className="truncate">Voltar ao lote{batch && ` ${batch.title}`}</span></button>
+      <button type="button" onClick={back} className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 font-medium text-blueprint hover:bg-blueprint-soft"><ArrowLeft size={16} className="shrink-0" /><span className="truncate">Voltar ao backtest{batch && ` ${batch.title}${batch.round > 1 ? `, rodada ${batch.round}` : ""}`}</span></button>
       {k >= 0 && <span className="ml-auto flex items-center gap-2 tabular-nums text-muted">Relatório {k + 1} de {list.length}{step(k - 1, "Relatório anterior", ChevronLeft)}{step(k + 1, "Próximo relatório", ChevronRight)}</span>}
     </div>
   );
@@ -420,9 +434,12 @@ const ANALYSIS_TOUR: TourStep[] = [
   HELP_STEP,
 ];
 const BATCH_TOUR: TourStep[] = [
-  { target: "batches", title: "Lotes", body: <p>Cada lote reúne PDFs e fotos analisados com o mesmo pedido.</p> },
+  { target: "batches", title: "Backtests", body: <p>Cada backtest reúne PDFs e fotos analisados com o mesmo pedido, em uma ou mais <b>rodadas</b>.</p> },
+  { target: "batch-steps", title: "Quatro passos", body: <p>Escolha os relatórios, o pedido e o modelo, decida se usa respostas guardadas e revise antes de executar. A marca em cada passo mostra se falta algo.</p> },
   { target: "batch-folder", title: "Escolha os arquivos", body: <p>Selecione <b>arquivos</b> um a um ou uma <b>pasta</b> inteira, com as subpastas. Cada PDF vira um relatório; as fotos de uma mesma pasta também. Confira a lista antes de analisar.</p> },
-  { target: "batch-run", title: "Analise", body: <p>Depois do envio, a análise continua no servidor mesmo se você fechar a página.</p> },
+  { target: "batch-run", title: "Avance e execute", body: <p>Depois do envio, a execução continua no servidor mesmo se você fechar a página.</p> },
+  { target: "batch-live", title: "A execução por dentro", body: <p>Em que etapa está cada relatório, as chamadas ao modelo no tempo, o custo e o log. Fica guardada depois que termina.</p> },
+  { target: "batch-round", title: "Nova rodada", body: <p>Roda os mesmos relatórios com outro pedido ou outro modelo, sem enviar de novo. Com duas rodadas, aparece <b>Comparar rodadas</b>.</p> },
   { target: "batch-tiles", title: "O parecer de cada um", body: <p>Quantos relatórios estão em cada situação. Clique num número para filtrar a lista.</p> },
   { target: "batch-items", title: "Relatórios", body: <p>Abra a linha para ver os locais comparados ou o relatório inteiro, com o comparador visual.</p> },
   { target: "batch-export", title: "Base em Excel", body: <p>Uma aba com os relatórios, uma com os locais e outra com as mudanças.</p> },

@@ -25,7 +25,7 @@
 <li><a href="como-a-comparacao-funciona.html">Como a comparação funciona</a></li>
 <li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
 <li><a href="como-ler-o-resultado.html">Como ler o resultado</a></li>
-<li><a href="lote-e-base-em-excel.html">Lote e base em Excel</a></li>
+<li><a href="lote-e-base-em-excel.html">Backtest e base em Excel</a></li>
 <li><a href="configuracao-e-operacao.html" aria-current="page">Configuração e operação</a></li>
 </ul>
 </nav>
@@ -93,7 +93,7 @@
 <tr>
 <td><code>pipeline.parallel_pdfs</code></td>
 <td>2</td>
-<td>Relatórios do lote ao mesmo tempo</td>
+<td>Relatórios do backtest ao mesmo tempo</td>
 </tr>
 <tr>
 <td><code>pipeline.max_group_images</code></td>
@@ -102,7 +102,7 @@
 </tr>
 </tbody></table>
 </div>
-<p>Num lote, as chamadas simultâneas são <code>parallel_pdfs × parallel_pairs</code>: 6 no padrão. Reduza se o provedor recusar por limite de uso.</p>
+<p>Num backtest, as chamadas simultâneas são <code>parallel_pdfs × parallel_pairs</code>: 6 no padrão. Reduza se o provedor recusar por limite de uso.</p>
 <h2 id="provedores">Provedores</h2>
 <div class="tabela">
 <table>
@@ -159,7 +159,7 @@
 </tr>
 </tbody></table>
 </div>
-<p>É uma medição só: use como ordem de grandeza. Para estimar um lote, comece por 3 a 5 relatórios reais e veja o custo no topo da tela do lote.</p>
+<p>É uma medição só: use como ordem de grandeza. Para estimar um backtest, comece por 3 a 5 relatórios reais e veja o custo no topo da tela. Ao criar uma nova rodada, a revisão mostra quanto a anterior custou.</p>
 <p>O valor mostrado é calculado com a tabela de preços do <code>settings.toml</code>, e a fatura do provedor é a que vale. Na IARA, os preços são apenas referência.</p>
 <p><strong>Respostas gravadas.</strong> Um pedido idêntico (mesmas fotos, texto, instruções, modelo e esforço) devolve a resposta guardada em disco, sem custo. <em>Analisar de novo</em> sem mudar nada ignora essa cópia e chama o modelo outra vez.</p>
 <h2 id="falhas-de-chamada">Falhas de chamada</h2>
@@ -260,7 +260,7 @@
 <div class="desenho">
 <svg viewBox="0 0 880 400" role="img" aria-labelledby="arq-titulo arq-descricao">
 <title id="arq-titulo">Arquitetura do Comparador</title>
-<desc id="arq-descricao">O painel React fala com a API FastAPI, que aciona as análises e os lotes. O terminal aciona as análises direto. As análises usam a leitura de fotos e PDF, o alinhamento, a gravação em SQLite e arquivos e o gateway de modelos. Só o gateway sai da máquina, para o provedor do modelo.</desc>
+<desc id="arq-descricao">O painel React fala com a API FastAPI, que aciona as análises e os backtests. O terminal aciona as análises direto. As análises usam a leitura de fotos e PDF, o alinhamento, a gravação em SQLite e arquivos e o gateway de modelos. Só o gateway sai da máquina, para o provedor do modelo.</desc>
 <defs><marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="seta" d="M0 0 10 5 0 10z"/></marker></defs>
 <rect class="maquina" x="0" y="0" width="696" height="400" rx="12"/>
 <text class="nota lugar" x="20" y="30">Na sua máquina</text>
@@ -276,7 +276,7 @@
 <rect class="caixa" x="20" y="88" width="120" height="52" rx="7"/><text x="80" y="119">Painel React</text>
 <rect class="caixa" x="180" y="88" width="106" height="52" rx="7"/><text x="233" y="119">API FastAPI</text>
 <rect class="caixa" x="20" y="264" width="120" height="52" rx="7"/><text x="80" y="295">Terminal</text>
-<rect class="caixa centro" x="330" y="56" width="132" height="292" rx="7"/><text class="claro" x="396" y="207">Análises e lotes</text>
+<rect class="caixa centro" x="330" y="56" width="132" height="292" rx="7"/><text class="claro" x="396" y="198">Análise<tspan x="396" dy="18">e backtest</tspan></text>
 <rect class="caixa" x="496" y="56" width="180" height="52" rx="7"/><text x="586" y="87">Leitura de fotos e PDF</text>
 <rect class="caixa" x="496" y="136" width="180" height="52" rx="7"/><text x="586" y="167">Alinhamento (OpenCV)</text>
 <rect class="caixa" x="496" y="216" width="180" height="52" rx="7"/><text x="586" y="247">SQLite e arquivos</text>
@@ -320,7 +320,7 @@
 </tr>
 <tr>
 <td><a href="../comparador/batch.py">comparador/batch.py</a> e <a href="../comparador/spreadsheet.py">spreadsheet.py</a></td>
-<td>Lote e base em Excel</td>
+<td>Backtest e base em Excel</td>
 </tr>
 <tr>
 <td><a href="../comparador/store.py">comparador/store.py</a></td>
@@ -364,19 +364,27 @@
 </tr>
 <tr>
 <td><code>POST /api/batches</code>, <code>POST /api/batches/{id}/files</code></td>
-<td>Cria o lote e envia um arquivo por vez</td>
+<td>Cria o backtest e envia um arquivo por vez</td>
 </tr>
 <tr>
 <td><code>POST /api/batches/{id}/start</code>, <code>/retry</code>, <code>/cancel</code></td>
-<td>Inicia ou continua, repete falhas e para</td>
+<td>Inicia ou continua, repete falhas e interrompe</td>
+</tr>
+<tr>
+<td><code>GET /api/batches/{id}/progress</code></td>
+<td>Acompanhamento: etapas, chamadas, totais e log</td>
+</tr>
+<tr>
+<td><code>POST /api/batches/{id}/rounds</code></td>
+<td>Cria e inicia outra rodada com os mesmos relatórios</td>
 </tr>
 <tr>
 <td><code>GET /api/batches</code>, <code>GET /api/batches/{id}</code></td>
-<td>Lista e detalhe dos lotes</td>
+<td>Lista e detalhe das rodadas</td>
 </tr>
 <tr>
 <td><code>DELETE /api/batches/{id}</code></td>
-<td>Apaga o lote e as comparações dele</td>
+<td>Apaga a rodada; com a última, saem também as fotos</td>
 </tr>
 <tr>
 <td><code>GET /api/batches/{id}/results.xlsx</code></td>
@@ -393,9 +401,9 @@
 <div class="codigo"><pre tabindex="0"><code>pytest
 ruff check .
 </code></pre></div>
-<p>Os testes não chamam modelo. A qualidade das respostas se mede com o lote de avaliação, descrito em <a href="agentes-e-prompts.html#como-mudar-um-prompt-com-seguranca">Agentes e prompts</a>.</p>
+<p>Os testes não chamam modelo. A qualidade das respostas se mede com os PDFs de avaliação, descrito em <a href="agentes-e-prompts.html#como-mudar-um-prompt-com-seguranca">Agentes e prompts</a>.</p>
 <nav class="seguir" aria-label="Continuar a leitura">
-<a href="lote-e-base-em-excel.html"><span>Página anterior</span>Lote e base em Excel</a>
+<a href="lote-e-base-em-excel.html"><span>Página anterior</span>Backtest e base em Excel</a>
 </nav>
 </main>
 </div>

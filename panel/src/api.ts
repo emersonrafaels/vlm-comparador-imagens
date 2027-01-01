@@ -137,6 +137,8 @@ export interface LlmCall {
 export interface Run {
   id: string;
   comparison_id: string;
+  /** rodada do backtest a que pertence */
+  batch_id?: string | null;
   created_at: string;
   status: RunStatus;
   stage: Stage | null;
@@ -195,7 +197,7 @@ export interface ComparisonDetail {
   created_at: string;
   images: ImageItem[];
   pdfs: string[];
-  /** lote de que veio */
+  /** backtest de que veio (id da primeira rodada) */
   batch_id?: string | null;
   runs: RunSummary[];
   /** grupos que as legendas e as seções do PDF definem; vazia quando não bastam */
@@ -280,6 +282,8 @@ export interface RunRequest {
   main_model?: string;
   fast_model?: string;
   refresh?: boolean;
+  /** rodada do backtest que recebe o resultado */
+  batch_id?: string | null;
 }
 
 export interface GroupResult {
@@ -294,7 +298,7 @@ export interface GroupResult {
   error: string | null;
 }
 
-/** Um relatório do lote: um PDF ou as fotos de uma pasta. */
+/** Um relatório do backtest: um PDF ou as fotos de uma pasta. */
 export interface BatchItem {
   id: string;
   file: string;
@@ -303,6 +307,8 @@ export interface BatchItem {
   folder: string;
   size_bytes: number;
   status: "queued" | "running" | "done" | "error";
+  /** etapa em que está, enquanto é analisado */
+  stage: "reading" | Stage | null;
   /** arquivo não aceito ou acima do limite: não há o que repetir */
   refused: boolean;
   error: string | null;
@@ -329,9 +335,13 @@ export interface BatchItem {
 
 export type BatchStatus = "receiving" | "running" | "stopping" | "done" | "canceled" | "interrupted";
 
+/** Uma rodada de um backtest. */
 export interface Batch {
   id: string;
   title: string;
+  /** id da primeira rodada; vazio se é ela mesma */
+  group: string;
+  round: number;
   created_at: string;
   finished_at: string | null;
   status: BatchStatus;
@@ -340,12 +350,61 @@ export interface Batch {
   main_model: string;
   fast_model: string;
   effort: string;
+  /** chamou o modelo mesmo quando havia resposta guardada */
+  refresh: boolean;
+  prompts_version: string;
+  /** quantas vezes começou ou continuou */
+  attempt: number;
+  elapsed_s: number;
   items: BatchItem[];
+}
+
+/** O que muda de uma rodada para outra. */
+export interface RoundRequest { prompt: string; main_model: string; fast_model: string; effort: string; refresh: boolean }
+
+export type CallStatus = "queued" | "running" | "done" | "error" | "canceled";
+
+/** Uma chamada ao modelo no acompanhamento, da fila ao fim. */
+export interface CallTrace {
+  id: string;
+  item_id: string;
+  task: string;
+  label: string;
+  status: CallStatus;
+  queued_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  from_cache: boolean;
+  cost_usd: number;
+  error: string | null;
+}
+
+export interface LogLine { time: string; level: "info" | "warning" | "error"; item_id: string; text: string }
+
+/** Acompanhamento de uma rodada; os horários são os do servidor. */
+export interface BatchProgress {
+  now: string;
+  attempt: number;
+  started_at: string | null;
+  elapsed_s: number;
+  eta_s: number | null;
+  totals: { expected: number; done: number; running: number; queued: number; errors: number; from_cache: number; input_tokens: number; output_tokens: number; cost_brl: number };
+  /** da execução atual: as abertas e as últimas encerradas, ou todas */
+  calls: CallTrace[];
+  n_calls: number;
+  log: LogLine[];
 }
 
 export interface BatchSummary {
   id: string;
   title: string;
+  /** id da primeira rodada */
+  group: string;
+  round: number;
+  main_model: string;
   created_at: string;
   status: BatchStatus;
   mode: "api" | "simulated";
@@ -365,11 +424,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (r.status === 204 || r.status === 202 ? undefined : await r.json()) as T;
 }
 
-/** Lote vindo de um servidor de antes das fotos em lote, que não manda `photos`. */
-const withPhotos = (b: Batch): Batch => ({ ...b, items: b.items.map((i) => ({ ...i, photos: i.photos ?? [] })) });
+/** Backtest vindo de um servidor ainda não reiniciado, que não manda os campos mais novos. */
+const complete = (b: Batch): Batch => ({ ...b, group: b.group || b.id, round: b.round ?? 1, items: b.items.map((i) => ({ ...i, photos: i.photos ?? [] })) });
 
 const batchUrl = (id: string) => `/api/batches/${encodeURIComponent(id)}`;
-/** Endereço da base de resultado do lote, em Excel. */
+/** Endereço da base de resultado da rodada, em Excel. */
 export const resultsUrl = (id: string) => `${batchUrl(id)}/results.xlsx`;
 
 const base = (id: string) => `/api/comparisons/${encodeURIComponent(id)}`;
@@ -392,17 +451,21 @@ export const api = {
     request<Run>(`${base(id)}/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   run: (id: string) => request<Run>(`/api/runs/${encodeURIComponent(id)}`),
   cancel: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
-  batches: () => request<BatchSummary[]>("/api/batches"),
-  batch: (id: string) => request<Batch>(batchUrl(id)).then(withPhotos),
-  createBatch: (body: { title: string; prompt: string; main_model: string; fast_model: string }) =>
+  batches: () => request<BatchSummary[]>("/api/batches").then((l) => l.map((b) => ({ ...b, group: b.group || b.id, round: b.round ?? 1, main_model: b.main_model ?? "" }))),
+  batch: (id: string) => request<Batch>(batchUrl(id)).then(complete),
+  batchProgress: (id: string, all: boolean) => request<BatchProgress>(`${batchUrl(id)}/progress${all ? "?every_call=true" : ""}`),
+  createBatch: (body: RoundRequest & { title: string }) =>
     request<Batch>("/api/batches", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  /** Outra rodada com os mesmos relatórios; já volta começada. */
+  newRound: (id: string, body: RoundRequest) =>
+    request<Batch>(`${batchUrl(id)}/rounds`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(complete),
   addBatchFile: (id: string, file: File, path: string, signal?: AbortSignal) => {
     const form = new FormData();
     form.append("file", file);
     form.append("path", path);
     return request<BatchItem>(`${batchUrl(id)}/files`, { method: "POST", body: form, signal });
   },
-  runBatch: (id: string, action: "start" | "retry" | "cancel") => request<Batch>(`${batchUrl(id)}/${action}`, { method: "POST" }).then(withPhotos),
+  runBatch: (id: string, action: "start" | "retry" | "cancel") => request<Batch>(`${batchUrl(id)}/${action}`, { method: "POST" }).then(complete),
   removeBatch: (id: string) => request<void>(batchUrl(id), { method: "DELETE" }),
   metrics: () => request<Metrics>("/api/metrics"),
 };

@@ -7,11 +7,14 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from threading import RLock
+from typing import TypeVar
 
 from llm_gateway import Part, ProviderError, TextPart
 from obslog import EventLogger
+from pydantic import BaseModel
 
 from . import llm_schemas as s
 from .alignment import compare_pixels
@@ -19,12 +22,12 @@ from .ingest import caption_groups, subject_of
 from .llm import LlmClient
 from .models import (
     Box,
+    CallTrace,
     Change,
     Comparison,
     DuringState,
     ImageItem,
     KeyPoint,
-    LlmCall,
     PairAnalysis,
     PairResult,
     PairSpec,
@@ -39,10 +42,24 @@ from .settings import Settings
 from .vision import image_part
 
 log = EventLogger("comparador")
+T = TypeVar("T", bound=BaseModel)
+
+
+SYNTHESIS = "Síntese dos grupos"
 
 
 class Canceled(Exception):
     """A pessoa parou a análise."""
+
+
+class Observer:
+    """Quem acompanha uma análise de perto. Este não faz nada; o backtest usa um que grava."""
+
+    def stage(self, run: Run) -> None:
+        """A análise entrou na etapa `run.stage`."""
+
+    def call(self, call: CallTrace) -> None:
+        """Uma chamada entrou na fila, começou ou terminou."""
 
 
 _ORDER = {"before": 0, "during": 1, "after": 2}
@@ -110,10 +127,11 @@ class Analyzer:
 
     def __init__(
         self, cfg: Settings, llm: LlmClient, comparison: Comparison, folder: Path, run: Run,
-        save: Callable[[Run], None], canceled: Callable[[], bool] = lambda: False,
+        save: Callable[[Run], None], canceled: Callable[[], bool] = lambda: False, observer: Observer | None = None,
     ):  # fmt: skip
         self.cfg, self.llm, self.comparison, self.folder, self.run = cfg, llm, comparison, folder, run
-        self._save, self._canceled = save, canceled
+        self._save, self._canceled, self._observer = save, canceled, observer or Observer()
+        self._traces: dict[str, CallTrace] = {}
         self.images = {i.id: i for i in comparison.images}
         self._lock = RLock()  # os grupos terminam em threads diferentes e gravam na mesma Run
 
@@ -140,6 +158,10 @@ class Analyzer:
                 "Nenhum grupo de antes e depois foi encontrado. Use Analisar de novo e ajuste os grupos à mão.",
             )
             return
+        for pair in run.pairs:  # já na fila: é o que dá o total de chamadas previsto
+            self._trace("compare", self._label(pair))
+        if len(run.pairs) > 1:
+            self._trace("synthesis", SYNTHESIS)
         with self._stage("alignment"):
             for pair in run.pairs:
                 self._check()
@@ -172,6 +194,7 @@ class Analyzer:
         self._check()
         self.run.stage = name
         self.save()
+        self._observer.stage(self.run)
         t0 = time.perf_counter()
         with log.timed("stage", name):
             yield
@@ -179,9 +202,53 @@ class Analyzer:
         self.run.completed_stages.append(name)
         self.save()
 
-    def _add_call(self, call: LlmCall) -> None:
-        with self._lock:
-            self.run.calls.append(call)
+    # ------------------------------------------------------------------ chamadas
+    @staticmethod
+    def _label(pair: PairResult) -> str:
+        return f"Comparação do grupo {pair.n}"
+
+    def _trace(self, task: str, label: str) -> CallTrace:
+        """A chamada no acompanhamento, posta na fila na primeira vez."""
+        trace = self._traces.get(label)
+        if trace is None:
+            trace = self._traces[label] = CallTrace(
+                id=f"{self.run.id}:{len(self._traces)}", task=task, label=label, queued_at=datetime.now()
+            )
+            self._observer.call(trace)
+        return trace
+
+    def _call(self, task: str, system: str, parts: list[Part], output: type[T], model: str, fallback: str, label: str) -> T:
+        """Chama o modelo, guarda o registro na `Run` e avisa quem acompanha.
+
+        Raises:
+            ProviderError: falha do provedor, já depois da contingência.
+        """
+        trace = self._trace(task, label)
+        trace.status, trace.started_at, trace.model = "running", datetime.now(), model
+        self._observer.call(trace)
+        try:
+            out, call = self.llm.call(task, system, parts, output, model, fallback, label)
+        except Exception as e:
+            trace.status, trace.error = "error", str(e)[:500] or type(e).__name__
+            raise
+        else:
+            with self._lock:
+                self.run.calls.append(call)
+            trace.status, trace.model, trace.from_cache = "done", call.model, call.from_cache
+            if not call.from_cache:
+                trace.input_tokens = call.input_tokens + call.cache_read_tokens + call.cache_write_tokens
+                trace.output_tokens, trace.cost_usd = call.output_tokens, call.cost_usd
+            return out
+        finally:
+            trace.ended_at = datetime.now()
+            self._observer.call(trace)
+
+    def close(self) -> None:
+        """Fim da análise, com qualquer desfecho: o que não chegou a ser chamado sai da fila."""
+        for trace in self._traces.values():
+            if trace.status in ("queued", "running"):
+                trace.status, trace.ended_at = "canceled", datetime.now()
+                self._observer.call(trace)
 
     # ------------------------------------------------------------------ grupos
     def _pair(self, manual: list[PairSpec] | None) -> tuple[list[PairSpec], list[Unpaired]]:
@@ -203,11 +270,12 @@ class Analyzer:
             parts.append(image_part(self._path(image.id), model, self.cfg.pipeline.pairing_image_side)[0])
         ask = f"São {len(images)} imagens. Forme os grupos do mesmo local, do antes ao depois."
         parts.append(TextPart(f"{ask}\nPedido da pessoa: {self.run.prompt}"))
-        out, call = self.llm.call(
-            "pairing", self.cfg.prompts.pairing, parts, s.PairingOut, model, self.cfg.models.fallback.fast, "Formação dos grupos"
-        )
-        self._add_call(call)
-        return self._from_model(out)
+        return self._from_model(
+            self._call(
+                "pairing", self.cfg.prompts.pairing, parts, s.PairingOut, model, self.cfg.models.fallback.fast,
+                "Formação dos grupos",
+            )
+        )  # fmt: skip
 
     def _from_model(self, out: s.PairingOut) -> tuple[list[PairSpec], list[Unpaired]]:
         """Números do modelo → ids, descartando o que não existe ou se repete; toda imagem de fora fica listada."""
@@ -279,16 +347,15 @@ class Analyzer:
             sizes.append((w, h))
         subject = f"As imagens mostram: {pair.spec.subject}\n" if pair.spec.subject else ""
         parts.append(TextPart(f"{subject}Pedido da pessoa:\n{self.run.prompt}"))
-        out, call = self.llm.call(
+        out = self._call(
             "compare",
             self.cfg.prompts.compare + (self.cfg.prompts.sequence if many else ""),
             parts,
             s.SequenceOut if many else s.PairOut,
             model,
             self.cfg.models.fallback.main,
-            f"Comparação do grupo {pair.n}",
+            self._label(pair),
         )
-        self._add_call(call)
         return to_analysis(out, sizes)
 
     # ------------------------------------------------------------------ síntese
@@ -314,14 +381,13 @@ class Analyzer:
             blocks.append(f"PARECER DO CONJUNTO (service): {verdict}")
         parts: list[Part] = [TextPart("\n\n".join(blocks)), TextPart(f"Pedido da pessoa:\n{self.run.prompt}")]
         try:
-            out, call = self.llm.call(
+            out = self._call(
                 "synthesis", self.cfg.prompts.synthesis, parts, s.SynthesisOut, self.run.fast_model,
-                self.cfg.models.fallback.fast, "Síntese dos grupos",
+                self.cfg.models.fallback.fast, SYNTHESIS,
             )  # fmt: skip
         except ProviderError as e:
             self.run.warnings.append(f"A síntese do conjunto falhou ({e}); os grupos abaixo estão completos.")
             return
-        self._add_call(call)
         numbers = {p.n for p in self.run.pairs}
         self.run.synthesis = Synthesis(
             headline=out.headline,

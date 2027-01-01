@@ -3,7 +3,7 @@ import type { Preset } from "../api";
 import { Tooltip } from "./ui/Tooltip";
 
 /** Campo do pedido, com os modelos prontos de config/prompts.toml. */
-export function PromptBox({ value, onChange, presets, onSubmit }: { value: string; onChange: (v: string) => void; presets: Preset[]; onSubmit?: () => void }) {
+export function PromptBox({ value, onChange, presets, onSubmit, action = "analisa" }: { value: string; onChange: (v: string) => void; presets: Preset[]; onSubmit?: () => void; /** o que Ctrl + Enter faz, no texto de ajuda */ action?: string }) {
   const id = useId();
   return (
     <div data-tour="prompt">
@@ -20,7 +20,7 @@ export function PromptBox({ value, onChange, presets, onSubmit }: { value: strin
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSubmit?.(); } }}
         placeholder="Ex.: o que mudou na fachada entre as fotos? A pintura foi concluída?"
         className="w-full resize-y rounded-lg border border-line bg-sheet px-3 py-2 leading-relaxed outline-none focus:border-blueprint" />
-      <p className="mt-0.5 text-[12px] text-muted">Escolha um pedido pronto e edite, ou escreva o seu. Ctrl + Enter analisa.</p>
+      <p className="mt-0.5 text-[12px] text-muted">Escolha um pedido pronto e edite, ou escreva o seu. Ctrl + Enter {action}.</p>
     </div>
   );
 }

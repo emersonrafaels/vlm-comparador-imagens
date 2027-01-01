@@ -4,7 +4,7 @@ python main.py                                   sobe o painel (config/settings.
 python main.py --port 8080 --simulated           outra porta; sem chave de API e sem custo
 python main.py --compare antes.jpg depois.jpg    compara pelo terminal e escreve o resultado em JSON
 python main.py --compare relatorio.pdf --prompt "O serviço foi executado?"
-python main.py --batch pasta                     analisa os PDFs e as fotos da pasta e grava a base em Excel
+python main.py --backtest pasta                  analisa os PDFs e as fotos da pasta e grava a base em Excel
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ def main() -> int:
     parser.add_argument("--port", type=int)
     parser.add_argument("--simulated", action="store_true", help="responde sem chamar modelo nenhum")
     parser.add_argument("--compare", nargs="+", metavar="ARQUIVO", help="imagens ou PDFs a comparar pelo terminal")
-    parser.add_argument("--batch", metavar="PASTA", help="analisa os PDFs e as fotos da pasta e das subpastas")
-    parser.add_argument("--output", metavar="ARQUIVO", help="com --batch: onde gravar o Excel (padrão: output/lotes/)")
+    parser.add_argument("--backtest", "--batch", dest="batch", metavar="PASTA", help="analisa os PDFs e as fotos da pasta toda")
+    parser.add_argument("--output", metavar="ARQUIVO", help="com --backtest: onde gravar o Excel (padrão: output/lotes/)")
     parser.add_argument("--prompt", help="o que você quer saber (padrão: um pedido pronto de config/prompts.toml)")
     args = parser.parse_args()
 
@@ -81,7 +81,7 @@ def compare(cfg, files: list[str], prompt: str | None) -> int:
 
 
 def run_batch(cfg, folder: Path, prompt: str | None, output: str | None) -> int:
-    """Um lote pelo terminal; aparece também na seção Lote do painel. Devolve 1 se algum relatório falhou."""
+    """Um backtest pelo terminal; aparece também na seção Backtest do painel. Devolve 1 se algum relatório falhou."""
     from comparador import spreadsheet
     from comparador.batch import SERVICE_PT, BatchError, BatchManager, BatchRequest
     from comparador.ingest import safe_name
@@ -110,7 +110,7 @@ def run_batch(cfg, folder: Path, prompt: str | None, output: str | None) -> int:
             with open(p, "rb") as f:
                 manager.add_file(batch.id, p.resolve().relative_to(root).as_posix(), f.read(limit + 1))
         total = len(manager.get(batch.id).items)
-        print(f"{total} relatórios em análise. Ctrl+C para; dá para continuar pelo painel, seção Lote.")
+        print(f"{total} relatórios em análise. Ctrl+C para; dá para continuar pelo painel, seção Backtest.")
         manager.start(batch.id)
     except BatchError as e:
         print(e, file=sys.stderr)

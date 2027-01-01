@@ -1,6 +1,7 @@
-"""Lote: da pasta de PDFs à base em Excel, com falhas, parada, retomada e reinício."""
+"""Backtest: da pasta de PDFs à base em Excel, com falhas, parada, retomada reinício, acompanhamento e rodadas."""
 
 import io
+import json
 import threading
 import time
 
@@ -8,6 +9,7 @@ import pytest
 from conftest import jpeg, scene
 from fastapi.testclient import TestClient
 from llm_gateway import ProviderError, ProviderResponse, Usage
+from llm_gateway.client import DiskCache
 from openpyxl import load_workbook
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
@@ -16,7 +18,7 @@ from comparador.api import create_app
 from comparador.batch import BatchManager, BatchRequest
 from comparador.ingest import photo_order
 from comparador.llm import LlmClient
-from comparador.models import PairAnalysis, PairResult, PairSpec, Run, overall_service
+from comparador.models import Batch, PairAnalysis, PairResult, PairSpec, Run, overall_service
 from comparador.runs import RunManager
 from comparador.simulated import SimulatedProvider
 from comparador.store import Store
@@ -82,7 +84,7 @@ def api(cfg, fake):
 
 
 def send(api, *files) -> str:
-    """Abre um lote com (caminho, conteúdo); devolve o endereço dele."""
+    """Abre um backtest com (caminho, conteúdo); devolve o endereço dele."""
     r = api.post("/api/batches", json={"title": "Agências", "prompt": "O serviço foi executado?"})
     assert r.status_code == 200, r.text
     url = f"/api/batches/{r.json()['id']}"
@@ -93,10 +95,10 @@ def send(api, *files) -> str:
 
 
 def until(check, seconds=20):
-    for _ in range(seconds * 50):
+    for _ in range(seconds * 20):
         if value := check():
             return value
-        time.sleep(0.02)
+        time.sleep(0.05)
     raise AssertionError("não aconteceu a tempo")
 
 
@@ -155,7 +157,7 @@ def test_stop_and_continue_runs_only_what_is_missing(api, fake):
     until(lambda: api.get(url).json()["items"][0]["comparison_id"])
     assert api.post(f"{url}/start").status_code == 409
     other = send(api, ("z.pdf", report()))
-    assert "outro" in api.post(f"{other}/start").json()["detail"]
+    assert "outra" in api.post(f"{other}/start").json()["detail"]
     assert api.post(f"{url}/cancel").json()["status"] == "stopping"
     fake.gate.set()
     b = wait(api, url)
@@ -339,3 +341,192 @@ def test_runs_saved_before_the_verdict_still_open(api, fake, cfg):
         del doc["pairs"][0]["analysis"][k]
     old = Run(**doc)
     assert old.service == "not_applicable" and old.pairs[0].analysis.answer_points == []
+
+
+# ---------------------------------------------------------------------- acompanhamento
+def progress(api, url, **params):
+    r = api.get(f"{url}/progress", params=params)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def new_round(api, url, **fields):
+    r = api.post(f"{url}/rounds", json={"prompt": "O serviço foi executado?", **fields})
+    assert r.status_code == 200, r.text
+    new = f"/api/batches/{r.json()['id']}"
+    return new, wait(api, new)
+
+
+def test_progress_shows_each_call_from_the_queue_to_the_end(api, fake, cfg):
+    cfg.pipeline.parallel_pairs = 1
+    fake.gate.clear()
+    url = send(api, ("a.pdf", report(2)), ("ruim.pdf", b"nada"))
+    api.post(f"{url}/start")
+    p = until(lambda: (p := progress(api, url))["totals"]["running"] and p)
+    assert [(c["label"], c["status"]) for c in p["calls"]] == [
+        ("Comparação do grupo 1", "running"), ("Comparação do grupo 2", "queued"), ("Síntese dos grupos", "queued"),
+    ]  # fmt: skip
+    assert p["totals"]["expected"] == 3 and p["totals"]["done"] == 0 and p["attempt"] == 1
+    assert api.get(url).json()["items"][0]["stage"] == "comparison"
+    fake.gate.set()
+    b = wait(api, url)
+    p = progress(api, url)
+    assert {c["status"] for c in p["calls"]} == {"done"} and p["calls"][0]["item_id"] == b["items"][0]["id"]
+    assert all(c["queued_at"] <= c["started_at"] <= c["ended_at"] for c in p["calls"])
+    t = p["totals"]
+    assert (t["done"], t["running"], t["queued"], t["errors"], t["input_tokens"]) == (3, 0, 0, 0, 2100)
+    assert t["cost_brl"] == pytest.approx(b["items"][0]["cost_brl"], abs=0.001)
+    assert b["items"][0]["stage"] is None and p["elapsed_s"] == b["elapsed_s"] > 0 and p["eta_s"] is None
+    text = [line["text"] for line in p["log"]]
+    assert text[0].startswith("Rodada iniciada: 1 relatório") and text[-1].startswith("Terminou")
+    assert any("a.pdf: 2 grupos formados" in x for x in text) and any("serviço: executado" in x for x in text)
+
+
+def test_progress_of_failures_and_of_the_second_attempt(api, fake):
+    url = send(api, ("a.pdf", report(2)))
+    fake.broken = True
+    run(api, url)
+    p = progress(api, url)
+    assert [c["status"] for c in p["calls"]] == ["error", "error", "canceled"]  # sem grupo pronto não há síntese
+    assert p["totals"]["expected"] == p["totals"]["errors"] == 2
+    assert any(x["level"] == "error" and "fora do ar" in x["text"] for x in p["log"])
+    fake.broken = False
+    run(api, url, "retry")
+    p = progress(api, url)
+    assert p["attempt"] == 2 and [c["status"] for c in p["calls"]] == ["done"] * 3  # só as da execução atual
+    assert p["totals"]["errors"] == 2 and p["totals"]["done"] == 3
+
+
+def test_progress_sends_the_last_calls_unless_all_are_asked(api, fake, monkeypatch):
+    monkeypatch.setattr("comparador.batch.LAST_CALLS", 2)
+    url = send(api, ("a.pdf", report(3)))
+    run(api, url)
+    assert len(progress(api, url)["calls"]) == 2 and progress(api, url)["n_calls"] == 4
+    assert len(progress(api, url, every_call=True)["calls"]) == 4
+
+
+def test_progress_survives_a_server_that_died(api, fake, cfg):
+    url = send(api, ("a.pdf", report(1, 1)), ("b.pdf", report(1, 5)))
+    b = run(api, url)
+    store = Store(cfg.data_dir)
+    batch, call = store.batch(b["id"]), store.calls(b["id"])[1]
+    batch.status, batch.items[1].status, batch.items[1].stage = "running", "running", "comparison"
+    store.save_batch(batch)
+    call.status, call.ended_at = "running", None
+    store.save_call(b["id"], call)
+    stuck = store.run(b["items"][1]["run_id"])
+    stuck.status = "running"
+    store.save_run(stuck)
+    # o painel já estava no ar: quem morreu foi a execução pelo terminal
+    b = api.get(url).json()
+    assert b["status"] == "interrupted" and b["items"][1]["stage"] is None
+    p = progress(api, url)
+    assert [c["status"] for c in p["calls"]] == ["done", "canceled"] and p["log"][-1]["level"] == "warning"
+    assert [i["status"] for i in run(api, url)["items"]] == ["done", "done"]
+
+
+# ---------------------------------------------------------------------- rodadas
+def test_second_round_reuses_the_files_and_keeps_its_own_results(api, fake, cfg):
+    url = send(api, ("a.pdf", report(1, 1)), ("b.pdf", report(1, 5)), ("ruim.pdf", b"nada"))
+    first = run(api, url)
+    fake.service = "partial"
+    url2, second = new_round(api, url, main_model="anthropic:claude-opus-4-8", refresh=True)
+    assert (second["round"], second["group"], second["title"]) == (2, first["id"], "Agências")
+    assert second["main_model"] == "anthropic:claude-opus-4-8" and second["status"] == "done"
+    assert [i["comparison_id"] for i in second["items"]] == [i["comparison_id"] for i in first["items"]]
+    assert [i["result"] and i["result"]["service"] for i in second["items"]] == ["partial", "partial", None]
+    assert second["items"][2]["refused"] and second["items"][2]["error"] == first["items"][2]["error"]
+    assert [i["result"] and i["result"]["service"] for i in api.get(url).json()["items"]] == ["executed", "executed", None]
+    assert len(list(Store(cfg.data_dir).folder.iterdir())) == 2  # nada foi lido de novo
+    assert not any("fotos lidas" in x["text"] for x in progress(api, url2)["log"])
+    assert dict(list(sheets(api, url2)["Resumo"].values)[:2])["Rodada"] == 2
+    assert [(s["round"], s["group"]) for s in api.get("/api/batches").json()] == [(2, first["id"]), (1, first["id"])]
+
+    # refazer à mão atualiza a rodada em que o relatório foi aberto
+    fake.service = "not_executed"
+    item = second["items"][0]
+    body = {"prompt": "E agora?", "refresh": True, "batch_id": second["id"]}
+    api.post(f"/api/comparisons/{item['comparison_id']}/runs", json=body)
+    until(lambda: api.get(url2).json()["items"][0]["result"]["service"] == "not_executed")
+    assert api.get(url).json()["items"][0]["result"]["service"] == "executed"
+
+
+def test_round_reuses_answers_or_calls_again(cfg, fake):
+    # com cache em disco, como no uso real (os provedores prontos dos testes o desligam)
+    def client(c, effort, refresh):
+        llm = LlmClient(c, effort, refresh, instances={"anthropic": fake})
+        llm.gateway.cache = DiskCache(c.cache_dir)
+        return llm
+
+    api = TestClient(create_app(cfg, RunManager(cfg, Store(cfg.data_dir), client)))
+    url = send(api, ("a.pdf", report(2)))
+    run(api, url)
+    assert fake.calls == 2
+    url2, _ = new_round(api, url)
+    p = progress(api, url2)
+    assert fake.calls == 2 and p["totals"]["from_cache"] == 3 and p["totals"]["cost_brl"] == 0
+    url3, b = new_round(api, url2, refresh=True)
+    assert fake.calls == 4 and b["round"] == 3 and progress(api, url3)["totals"]["from_cache"] == 0
+
+
+def test_round_waits_for_every_file_to_be_read(api, fake):
+    fake.gate.clear()
+    url = send(api, ("a.pdf", report(1, 1)), ("b.pdf", report(1, 5)))
+    assert "por ler" in api.post(f"{url}/rounds", json={"prompt": "O que mudou?"}).json()["detail"]
+    api.post(f"{url}/start")
+    until(lambda: api.get(url).json()["items"][0]["comparison_id"])
+    assert "em andamento" in api.post(f"{url}/rounds", json={"prompt": "O que mudou?"}).json()["detail"]
+    fake.gate.set()
+    wait(api, url)
+    assert len(api.get("/api/batches").json()) == 1
+
+
+@pytest.mark.parametrize("gone", [0, 1])
+def test_deleting_a_round_keeps_the_other(api, fake, cfg, gone):
+    url = send(api, ("a.pdf", report()))
+    run(api, url)
+    urls = [url, new_round(api, url)[0]]
+    kept = urls[1 - gone]
+    cid = api.get(kept).json()["items"][0]["comparison_id"]
+    assert api.delete(urls[gone]).status_code == 204
+    b, store = api.get(kept).json(), Store(cfg.data_dir)
+    assert [r.id for r in store.runs(cid)] == [b["items"][0]["run_id"]] and store.path(cid).exists()
+    assert not store.calls(urls[gone].split("/")[-1]) and store.calls(b["id"])
+    third, _ = new_round(api, kept)  # dá para seguir mesmo sem a primeira
+    assert api.delete(f"/api/comparisons/{cid}").status_code == 204
+    assert api.get(kept).json()["items"] == api.get(third).json()["items"] == []
+
+
+def test_deleting_a_running_round_keeps_the_photos_of_the_first(api, fake, cfg):
+    url = send(api, ("a.pdf", report()))
+    first = run(api, url)
+    fake.gate.clear()
+    r = api.post(f"{url}/rounds", json={"prompt": "O que mudou?", "refresh": True}).json()
+    until(lambda: progress(api, f"/api/batches/{r['id']}")["totals"]["running"])
+    assert api.delete(f"/api/batches/{r['id']}").status_code == 204
+    fake.gate.set()
+    for t in threading.enumerate():
+        if t.name.startswith("batch-"):
+            t.join(20)
+    store = Store(cfg.data_dir)
+    assert [x.id for x in store.runs()] == [first["items"][0]["run_id"]] and not store.calls(r["id"])
+    assert api.get(f"/api/comparisons/{first['items'][0]['comparison_id']}").status_code == 200
+
+
+def test_batch_saved_before_the_rounds_is_the_first_one(api, fake, cfg):
+    url = send(api, ("a.pdf", report()))
+    b = run(api, url)
+    store = Store(cfg.data_dir)
+    doc = json.loads(store.batch(b["id"]).model_dump_json())
+    for k in ("group", "round", "started_at", "refresh", "prompts_version", "attempt", "elapsed_s"):
+        del doc[k]
+    del doc["items"][0]["stage"]
+    store.save_batch(Batch(**doc))
+    old = store.run(b["items"][0]["run_id"])
+    old.batch_id = None
+    store.save_run(old)
+    assert progress(api, url)["elapsed_s"] == 0 and api.get("/api/batches").json()[0]["group"] == b["id"]
+    url2, second = new_round(api, url)
+    assert second["round"] == 2
+    api.delete(url)
+    assert [r.batch_id for r in store.runs()] == [second["id"]]

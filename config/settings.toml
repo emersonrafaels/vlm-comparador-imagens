@@ -43,8 +43,8 @@ max_pairs = 20             # grupos por análise
 max_group_images = 6       # fotos por grupo: o antes, os durantes e o depois. Cada uma aumenta o custo do pedido
 max_file_mb = 50           # por arquivo enviado
 max_pdf_pages = 100
-parallel_pdfs = 2          # relatórios do lote ao mesmo tempo. Chamadas simultâneas = parallel_pdfs x parallel_pairs: baixe se a cota estourar
-max_batch_files = 200      # relatórios por lote (cada PDF ou pasta de fotos conta como um)
+parallel_pdfs = 2          # relatórios do backtest ao mesmo tempo. Chamadas simultâneas = parallel_pdfs x parallel_pairs: baixe se a cota estourar
+max_batch_files = 200      # relatórios por backtest (cada PDF ou pasta de fotos conta como um)
 pairing_image_side = 768   # lado maior das miniaturas enviadas ao modelo para formar os grupos
 
 [default.paths]

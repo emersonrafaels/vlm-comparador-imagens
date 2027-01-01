@@ -1,7 +1,9 @@
-"""Lote: vários relatórios com o mesmo pedido. Cada PDF e cada pasta de fotos vira uma comparação com a sua análise, igual às
-feitas uma a uma.
+"""Backtest (`Batch`, no código): vários relatórios com o mesmo pedido. Cada PDF e cada pasta de fotos vira uma comparação com
+a sua análise, igual às feitas uma a uma.
 
-O lote fica gravado a cada passo. Parar, cair o servidor ou falhar um PDF não perde o que já está pronto: continuar roda só
+Um backtest pode ter várias rodadas. Cada uma é um `Batch` com as mesmas comparações da primeira e outro pedido ou modelo.
+
+A rodada fica gravada a cada passo. Parar, cair o servidor ou falhar um PDF não perde o que já está pronto: continuar roda só
 o que falta."""
 
 from __future__ import annotations
@@ -19,15 +21,19 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field
 
-from .analysis import log
+from .analysis import Observer, log
 from .ingest import IngestError, ingest, is_photo, photo_order
 from .models import (
     Batch,
     BatchItem,
+    BatchProgress,
     BatchSummary,
+    CallTotals,
+    CallTrace,
     Comparison,
     GroupResult,
     ItemResult,
+    LogLine,
     Run,
 )
 from .runs import RunError, RunManager, RunRequest
@@ -40,17 +46,24 @@ SERVICE_PT = {
 }  # fmt: skip
 
 LOOSE = "Fotos avulsas"  # as que não vieram dentro de uma pasta
-BEAT_S, STALE_S = 5, 20  # sinal de vida de um lote em andamento e quanto tempo sem ele até contar como interrompido
+BEAT_S, STALE_S = 5, 20  # sinal de vida de uma rodada em andamento e quanto tempo sem ele até contar como interrompido
+LOG_LINES, LAST_CALLS = 300, 40  # quanto do acompanhamento vai para a tela de cada vez
 
 
-class BatchRequest(BaseModel):
-    """Pedido de lote; os arquivos chegam depois, um por vez."""
+class RoundRequest(BaseModel):
+    """O que muda de uma rodada para outra."""
 
-    title: str = Field("", max_length=120)
     prompt: str = Field(min_length=3, max_length=8000)
     main_model: str = ""
     fast_model: str = ""
     effort: Effort | None = None
+    refresh: bool = Field(False, description="chama o modelo mesmo quando há resposta guardada")
+
+
+class BatchRequest(RoundRequest):
+    """Pedido de backtest; os arquivos chegam depois, um por vez."""
+
+    title: str = Field("", max_length=120)
 
 
 class BatchError(ValueError):
@@ -59,7 +72,8 @@ class BatchError(ValueError):
 
 def summarize_batch(b: Batch) -> BatchSummary:
     return BatchSummary(
-        id=b.id, title=b.title, created_at=b.created_at, status=b.status, mode=b.mode, n_items=len(b.items),
+        id=b.id, title=b.title, group=b.root, round=b.round, main_model=b.main_model,
+        created_at=b.created_at, status=b.status, mode=b.mode, n_items=len(b.items),
         n_done=sum(i.status == "done" for i in b.items), n_errors=sum(i.status == "error" for i in b.items),
         services=Counter(i.result.service for i in b.items if i.result), cost_brl=round(sum(i.cost_brl for i in b.items), 4),
     )  # fmt: skip
@@ -113,18 +127,60 @@ def needs_retry(item: BatchItem) -> bool:
     return item.status == "error" or bool(item.status == "done" and item.result and item.result.failed_groups)
 
 
+def _seconds(s: float) -> str:
+    return f"{s:.0f} s" if s < 60 else f"{s // 60:.0f} min {s % 60:.0f} s"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _thousands(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+class Follower(Observer):
+    """Grava o andamento de um relatório: a etapa, cada chamada ao modelo e as linhas do log."""
+
+    def __init__(self, manager: BatchManager, batch: Batch, item: BatchItem):
+        self.manager, self.batch, self.item = manager, batch, item
+
+    def stage(self, run: Run) -> None:
+        self.manager._edit_item(self.batch.id, self.item.id, stage=run.stage)
+        if run.stage == "alignment":  # acabou de formar os grupos
+            text = "1 grupo formado" if len(run.pairs) == 1 else f"{len(run.pairs)} grupos formados"
+            if run.unpaired:
+                text += f", {_plural(len(run.unpaired), 'foto')} fora dos grupos"
+            self.say(text)
+
+    def call(self, call: CallTrace) -> None:
+        call.item_id, call.attempt = self.item.id, self.batch.attempt
+        self.manager.save_call(self.batch.id, call)
+        if call.status == "done" and call.from_cache:
+            self.say(f"{call.label}: resposta guardada, sem custo")
+        elif call.status == "done":
+            tokens = f"{_thousands(call.input_tokens)} tokens de entrada e {_thousands(call.output_tokens)} de saída"
+            self.say(f"{call.label}: resposta em {_seconds((call.ended_at - call.started_at).total_seconds())}, {tokens}")
+        elif call.status == "error":
+            self.say(f"{call.label} falhou: {call.error}", "error")
+
+    def say(self, text: str, level: str = "info") -> None:
+        self.manager.say(self.batch.id, text, level, self.item)
+
+
 class BatchManager:
-    """Recebe os arquivos e roda o lote numa thread própria, `parallel_pdfs` por vez; um lote de cada vez."""
+    """Recebe os arquivos e roda cada rodada numa thread própria, `parallel_pdfs` relatórios por vez; uma rodada de cada vez."""
 
     def __init__(self, runs: RunManager):
         self.runs, self.store, self.cfg = runs, runs.store, runs.cfg
-        self._lock = threading.RLock()  # o lote é lido, alterado e gravado inteiro
-        self._active: set[str] = set()  # os lotes em andamento neste processo
+        self._lock = threading.RLock()  # a rodada é lida, alterada e gravada inteira
+        self._active: set[str] = set()  # as rodadas em andamento neste processo
+        self._dead: set[str] = set()  # interrompidas: o que ainda chegar delas não entra no acompanhamento
         runs.on_end.append(self._run_ended)
 
     # ------------------------------------------------------------------ montagem
     def create(self, req: BatchRequest) -> Batch:
-        """Abre um lote vazio, à espera dos arquivos.
+        """Abre um backtest vazio, à espera dos arquivos.
 
         Raises:
             BatchError: pedido vazio ou provedor sem credencial.
@@ -137,12 +193,40 @@ class BatchManager:
             raise BatchError(str(e)) from e
         now = datetime.now()
         batch = Batch(
-            id=f"L{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", title=req.title.strip() or f"Lote de {now:%d/%m/%Y %H:%M}",
+            id=f"L{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", title=req.title.strip() or f"Backtest de {now:%d/%m/%Y %H:%M}",
             created_at=now, mode=self.cfg.execution.mode, prompt=req.prompt.strip(), main_model=main, fast_model=fast,
-            effort=self.cfg.llm.effort if req.effort is None else req.effort,
+            effort=self.cfg.llm.effort if req.effort is None else req.effort, refresh=req.refresh,
+            prompts_version=self.cfg.prompts.version,
         )  # fmt: skip
         self.store.save_batch(batch)
         return batch
+
+    def new_round(self, batch_id: str, req: RoundRequest) -> Batch:
+        """Cria e começa outra rodada com os relatórios de `batch_id`. Nada é enviado nem lido de novo.
+
+        Raises:
+            BatchError: já há rodada em andamento, a de origem tem arquivo por ler ou provedor sem credencial.
+        """
+        with self._lock:
+            source = self.get(batch_id)
+            if self._active:
+                raise BatchError("Já há uma rodada em andamento. Espere terminar ou interrompa a outra.")
+            if any(i.comparison_id is None and i.status in ("queued", "running") for i in source.items):
+                raise BatchError("Ainda há arquivos por ler nesta rodada. Continue até o fim antes de criar outra.")
+            if not any(i.comparison_id for i in source.items):
+                raise BatchError("Nenhum relatório desta rodada pôde ser lido: não há o que analisar de novo.")
+            batch = self.create(BatchRequest(**req.model_dump(), title=source.title))
+            batch.group, batch.round = source.root, max(b.round for b in self.store.rounds(source.root)) + 1
+            # o arquivo que não deu para ler entra com o mesmo erro, para as rodadas terem as mesmas linhas
+            batch.items = [
+                BatchItem(
+                    **i.model_dump(include={"id", "file", "photos", "folder", "size_bytes", "comparison_id", "n_images"}),
+                    **({} if i.comparison_id else {"status": "error", "refused": True, "error": i.error}),
+                )
+                for i in source.items
+            ]
+            self.store.save_batch(batch)
+            return self.start(batch.id)
 
     def add_file(self, batch_id: str, path: str, data: bytes) -> BatchItem:
         """Acrescenta um PDF, que vira um relatório, ou uma foto, que se junta às outras da mesma pasta num relatório só.
@@ -205,19 +289,19 @@ class BatchManager:
     def _receiving(self, batch_id: str) -> Batch:
         batch = self.get(batch_id)
         if batch.status != "receiving":
-            raise BatchError("Este lote já começou: crie outro para incluir mais arquivos.")
+            raise BatchError("Este backtest já começou: crie outro para incluir mais arquivos.")
         return batch
 
     def _append(self, batch: Batch, item: BatchItem) -> None:
         limit = self.cfg.pipeline.max_batch_files
         if len(batch.items) >= limit:
-            raise BatchError(f"São relatórios demais: o limite é {limit} por lote.")
+            raise BatchError(f"São relatórios demais: o limite é {limit} por backtest.")
         batch.items.append(item)
 
     def get(self, batch_id: str) -> Batch:
         batch = self.store.batch(batch_id)
         if batch is None:
-            raise BatchError("Lote não encontrado.")
+            raise BatchError("Backtest não encontrado.")
         return batch
 
     def _file(self, batch_id: str, item: BatchItem) -> Path:
@@ -232,16 +316,16 @@ class BatchManager:
         """Começa ou continua: roda o que está na fila; com `retry`, também o que falhou.
 
         Raises:
-            BatchError: já há lote em andamento, nada a fazer ou provedor sem credencial.
+            BatchError: já há rodada em andamento, nada a fazer ou provedor sem credencial.
         """
         with self._lock:
             batch = self.get(batch_id)
             if batch.status in ("running", "stopping") or batch_id in self._active:
-                raise BatchError("Este lote ainda está em andamento.")
+                raise BatchError("Esta rodada ainda está em andamento.")
             if self._active:
-                raise BatchError("Já há um lote em andamento. Espere terminar ou pare o outro.")
+                raise BatchError("Já há uma rodada em andamento. Espere terminar ou interrompa a outra.")
             if batch.mode != self.cfg.execution.mode:
-                raise BatchError("Este lote foi criado em outro modo (simulado ou API). Crie outro.")
+                raise BatchError("Esta rodada foi criada em outro modo (simulado ou API). Crie outra.")
             try:
                 self.runs.models(batch.main_model, batch.fast_model)
             except RunError as e:
@@ -252,11 +336,24 @@ class BatchManager:
                 if retry and needs_retry(item) and not item.refused:
                     item.status, item.error = "queued", None
             if not any(i.status == "queued" for i in batch.items):
-                raise BatchError("Não há nada para analisar neste lote.")
-            batch.status, batch.finished_at = "running", None
+                raise BatchError("Não há nada para analisar nesta rodada.")
+            batch.status, batch.finished_at, batch.started_at = "running", None, datetime.now()
+            batch.attempt += 1
             self._beat(batch_id)
             self.store.save_batch(batch)
             self._active.add(batch_id)
+            self._dead.discard(batch_id)
+        queued = sum(i.status == "queued" for i in batch.items)
+        what = "Rodada iniciada" if batch.attempt == 1 else "Repetição do que falhou" if retry else "Rodada retomada"
+        model = "modo simulado" if batch.mode == "simulated" else batch.main_model
+        self.say(batch_id, f"{what}: {_plural(queued, 'relatório')} na fila, {model}")
+        if batch.prompts_version and batch.prompts_version != self.cfg.prompts.version:
+            self.say(
+                batch_id,
+                f"As instruções do sistema mudaram desde o início ({batch.prompts_version} → {self.cfg.prompts.version}): "
+                "os relatórios desta execução usam as novas.",
+                "warning",
+            )
         threading.Thread(target=self._work, args=(batch_id,), daemon=True, name=f"batch-{batch_id}").start()
         return batch
 
@@ -266,34 +363,46 @@ class BatchManager:
         def stop(b: Batch) -> None:
             if b.status == "running":
                 b.status = "stopping"
+                self.say(batch_id, "Interrupção pedida: os relatórios em análise terminam e os outros ficam na fila", "warning")
 
         self._edit(batch_id, stop)
 
     def delete(self, batch_id: str) -> None:
-        """Apaga o lote e as comparações dele. Análise em andamento é parada."""
+        """Apaga a rodada e as análises dela; com a última rodada vão também as comparações. O que está em andamento para."""
         with self._lock:
             batch = self.get(batch_id)
             self.store.delete_batch(batch_id)
         for item in batch.items:
             if item.comparison_id:
-                self._drop(item.comparison_id)
+                self._discard(batch.id, batch.root, item.comparison_id)
+
+    def _discard(self, batch_id: str, root: str, comparison_id: str) -> None:
+        """Tira o que uma rodada apagada deixou numa comparação: só as análises dela, se outra rodada usa as fotos."""
+        if not any(i.comparison_id == comparison_id for b in self.store.rounds(root) for i in b.items):
+            self._drop(comparison_id)
+            return
+        for run in self.store.runs(comparison_id):
+            if (run.batch_id or root) == batch_id:  # as análises antigas, sem rodada anotada, são da primeira
+                self.runs.cancel(run.id)
+                self.store.delete_run(run.id)
 
     def drop_comparison(self, comparison: Comparison) -> None:
-        """Apaga uma comparação; se veio de um lote, a linha dela sai da base junto."""
+        """Apaga uma comparação; se veio de um backtest, a linha dela sai de todas as rodadas."""
 
         def change(b: Batch) -> None:
             b.items = [i for i in b.items if i.comparison_id != comparison.id]
 
         self._drop(comparison.id)
         if comparison.batch_id:
-            self._edit(comparison.batch_id, change)
+            for b in self.store.rounds(comparison.batch_id):
+                self._edit(b.id, change)
 
     def _drop(self, comparison_id: str) -> None:
         for run in self.store.runs(comparison_id):
             self.runs.cancel(run.id)
         self.store.delete(comparison_id)
 
-    # ------------------------------------------------------------------ lote de processo que morreu
+    # ------------------------------------------------------------------ rodada de processo que morreu
     def _alive(self, batch_id: str) -> Path:
         return self.store.batches_folder / batch_id / "alive"
 
@@ -302,9 +411,9 @@ class BatchManager:
         self._alive(batch_id).touch()
 
     def close_interrupted(self) -> None:
-        """Lotes sem sinal de vida (o processo parou no meio) ficam à espera de alguém continuar.
+        """Rodadas sem sinal de vida (o processo parou no meio) ficam à espera de alguém continuar.
 
-        Um lote rodando pelo terminal, em outro processo, dá sinal e fica como está.
+        Uma rodada pelo terminal, em outro processo, dá sinal e fica como está.
         """
         with self._lock:
             for batch in self.store.batches():
@@ -318,15 +427,77 @@ class BatchManager:
         def change(b: Batch) -> None:
             if b.status not in ("running", "stopping"):  # terminou entre a leitura e agora
                 return
+            alive = self._alive(batch_id)
+            if b.started_at:  # conta até o último sinal de vida, não até agora
+                end = alive.stat().st_mtime if alive.exists() else b.started_at.timestamp()
+                b.elapsed_s = round(b.elapsed_s + max(0, end - b.started_at.timestamp()), 1)
             b.status = "interrupted"
             for item in b.items:
                 if item.status == "running":
-                    item.status = "queued"
+                    item.status, item.stage = "queued", None
+                    for run in self.store.runs(item.comparison_id) if item.comparison_id else []:
+                        if run.status == "running" and run.batch_id == batch_id:  # senão, continuar esbarraria nela
+                            run.status, run.error = "error", "A execução parou durante esta análise."
+                            self.store.save_run(run)
+            self._dead.add(batch_id)
+            for call in self.store.calls(batch_id):
+                if call.status in ("queued", "running"):
+                    call.status, call.ended_at = "canceled", datetime.fromtimestamp(end) if b.started_at else None
+                    self.store.save_call(batch_id, call)
+            self.say(batch_id, "A execução parou no meio. O que ficou pronto está salvo.", "warning")
 
         self._edit(batch_id, change)
 
+    # ------------------------------------------------------------------ acompanhamento
+    def save_call(self, batch_id: str, call: CallTrace) -> None:
+        with self._lock:  # quem apaga ou interrompe a rodada não disputa com uma chamada que termina agora
+            if batch_id not in self._dead and self.store.has_batch(batch_id):
+                self.store.save_call(batch_id, call)
+
+    def say(self, batch_id: str, text: str, level: str = "info", item: BatchItem | None = None) -> None:
+        """Uma linha no log da rodada."""
+        line = LogLine(
+            time=datetime.now(), level=level, item_id=item.id if item else "", text=f"{item.file}: {text}" if item else text
+        )
+        with self._lock:
+            if self.store.has_batch(batch_id):
+                self.store.add_log(batch_id, line)
+
+    def progress(self, batch_id: str, every_call: bool = False) -> BatchProgress:
+        """Tempo, chamadas e log da rodada.
+
+        Args:
+            every_call: todas as chamadas da execução atual, em vez das abertas e das últimas encerradas.
+        """
+        batch, calls, now = self.get(batch_id), self.store.calls(batch_id), datetime.now()
+        elapsed, eta = batch.elapsed_s, None
+        if batch.status in ("running", "stopping") and batch.started_at:
+            current = (now - batch.started_at).total_seconds()
+            elapsed += current
+            ended = sum(bool(i.finished_at and i.finished_at >= batch.started_at) for i in batch.items)
+            left = sum(i.status == "running" or (i.status == "queued" and batch.status == "running") for i in batch.items)
+            if ended > 1 and left:
+                eta = round(current / ended * left, 1)
+        kept = [c for c in calls if c.status != "canceled"]
+        paid = [c for c in kept if c.status == "done" and not c.from_cache]
+        count = Counter(c.status for c in kept)
+        totals = CallTotals(
+            expected=len(kept), done=count["done"], running=count["running"], queued=count["queued"], errors=count["error"],
+            from_cache=sum(c.from_cache for c in kept), input_tokens=sum(c.input_tokens for c in paid),
+            output_tokens=sum(c.output_tokens for c in paid),
+            cost_brl=round(sum(c.cost_usd for c in paid) * self.cfg.costs.usd_brl_rate, 4),
+        )  # fmt: skip
+        current_calls = [c for c in calls if c.attempt == batch.attempt]
+        closed = [c for c in current_calls if c.status not in ("queued", "running")]
+        recent = {c.id for c in sorted(closed, key=lambda c: c.ended_at or c.queued_at)[-LAST_CALLS:]}
+        shown = [c for c in current_calls if every_call or c.status in ("queued", "running") or c.id in recent]
+        return BatchProgress(
+            now=now, attempt=batch.attempt, started_at=batch.started_at, elapsed_s=round(elapsed, 1), eta_s=eta, totals=totals,
+            calls=shown, n_calls=len(current_calls), log=self.store.log(batch_id, LOG_LINES),
+        )  # fmt: skip
+
     def _edit(self, batch_id: str, change: Callable[[Batch], object]) -> bool:
-        """Lê, altera e grava; False se o lote foi apagado."""
+        """Lê, altera e grava; False se a rodada foi apagada."""
         with self._lock:
             batch = self.store.batch(batch_id)
             if batch is None:
@@ -349,7 +520,7 @@ class BatchManager:
         n, ended = self.cfg.pipeline.parallel_pdfs, threading.Event()
 
         def beat() -> None:
-            while not ended.wait(BEAT_S) and self.store.batch(batch_id):
+            while not ended.wait(BEAT_S) and self.store.has_batch(batch_id):
                 self._beat(batch_id)
 
         threading.Thread(target=beat, daemon=True, name=f"beat-{batch_id}").start()
@@ -360,8 +531,18 @@ class BatchManager:
             ended.set()
 
             def close(b: Batch) -> None:
+                if b.status not in ("running", "stopping"):  # interrompida pelo terminal: o tempo já foi somado
+                    return
+                if b.started_at:
+                    b.elapsed_s = round(b.elapsed_s + (datetime.now() - b.started_at).total_seconds(), 1)
                 b.status = "canceled" if any(i.status == "queued" for i in b.items) else "done"
                 b.finished_at = datetime.now()
+                count = Counter(i.status for i in b.items)
+                text = f"{_plural(count['done'], 'relatório')} com análise, {count['error']} com falha"
+                if count["queued"]:
+                    self.say(batch_id, f"Interrompida: {text}, {count['queued']} na fila", "warning")
+                else:
+                    self.say(batch_id, f"Terminou: {text}")
 
             with self._lock:
                 self._edit(batch_id, close)
@@ -377,9 +558,10 @@ class BatchManager:
                 self._process(batch_id, item)
             except Exception as e:  # noqa: BLE001 — um relatório com erro não para os outros
                 if not isinstance(e, IngestError | RunError):
-                    log.logger.exception("falha no lote %s, arquivo %s", batch_id, item.id)
+                    log.logger.exception("falha no backtest %s, arquivo %s", batch_id, item.id)
                 error = str(e)[:800] or type(e).__name__
-                self._edit_item(batch_id, item.id, status="error", error=error, finished_at=datetime.now())
+                self.say(batch_id, f"falhou: {error}", "error", item)
+                self._edit_item(batch_id, item.id, status="error", stage=None, error=error, finished_at=datetime.now())
 
     def _take(self, batch_id: str) -> BatchItem | None:
         """O próximo da fila, já marcado como em andamento."""
@@ -389,7 +571,7 @@ class BatchManager:
                 return None
             item = next((i for i in batch.items if i.status == "queued"), None)
             if item:
-                item.status = "running"
+                item.status, item.stage = "running", None if item.comparison_id else "reading"
                 self.store.save_batch(batch)
             return item
 
@@ -400,16 +582,25 @@ class BatchManager:
         batch = self.store.batch(batch_id)
         if batch:
             req = RunRequest(
-                prompt=batch.prompt, main_model=batch.main_model, fast_model=batch.fast_model, effort=batch.effort
+                prompt=batch.prompt, main_model=batch.main_model, fast_model=batch.fast_model, effort=batch.effort,
+                refresh=batch.refresh, batch_id=batch_id,
             )  # fmt: skip
-            self.runs.run_now(comparison, req)  # a linha é atualizada por _run_ended
-        if self.store.batch(batch_id) is None:  # apagaram o lote no meio
-            self._drop(comparison.id)
+            # a linha é atualizada por _run_ended
+            run = self.runs.run_now(comparison, req, Follower(self, batch, item))
+            if run.status == "done":
+                text = f"pronto em {_seconds(run.duration_s)}"
+                if run.service != "not_applicable":
+                    text += f", serviço: {SERVICE_PT[run.service].lower()}"
+                self.say(batch_id, text, item=item)
+            else:
+                self.say(batch_id, f"falhou: {run.error or 'a análise foi parada'}", "error", item)
+        if not self.store.has_batch(batch_id):  # apagaram a rodada no meio
+            self._discard(batch_id, comparison.batch_id or batch_id, comparison.id)
 
     def _ingest(self, batch_id: str, item: BatchItem) -> Comparison:
         path = self._photos(batch_id, item) if item.photos else self._file(batch_id, item)
         if not path.exists():
-            raise IngestError("O arquivo enviado não está mais no servidor. Crie outro lote com ele.")
+            raise IngestError("O arquivo enviado não está mais no servidor. Crie outro backtest com ele.")
         if item.photos:
             order = sorted(range(len(item.photos)), key=lambda k: photo_order(item.photos[k]))
             files = [(item.photos[k], (path / f"{k:03d}").read_bytes()) for k in order]
@@ -429,6 +620,7 @@ class BatchManager:
         )  # fmt: skip
         self.store.add(comparison)
         self._edit_item(batch_id, item.id, comparison_id=cid, n_images=len(images))
+        self.say(batch_id, f"{len(images)} fotos lidas", item=item)
         if item.photos:  # os originais já estão na comparação
             shutil.rmtree(path, ignore_errors=True)
         else:
@@ -436,16 +628,17 @@ class BatchManager:
         return comparison
 
     def _run_ended(self, run: Run) -> None:
-        """Atualiza a linha do lote, tanto na execução dele quanto numa análise refeita depois, à mão."""
+        """Atualiza a linha da rodada, tanto na execução dela quanto numa análise refeita depois, à mão."""
         comparison = self.store.comparison(run.comparison_id)
-        if comparison is None or not comparison.batch_id:
+        batch_id = run.batch_id or (comparison.batch_id if comparison else None)
+        if comparison is None or not batch_id:
             return
 
         def change(b: Batch) -> None:
             item = next((i for i in b.items if i.comparison_id == run.comparison_id), None)
             if item is None:
                 return
-            item.cost_brl = round(item.cost_brl + run.cost_brl, 4)
+            item.cost_brl, item.stage = round(item.cost_brl + run.cost_brl, 4), None
             if run.status == "done":
                 item.status, item.error, item.run_id = "done", None, run.id
                 item.result, item.n_unpaired = item_result(comparison, run), len(run.unpaired)
@@ -456,4 +649,4 @@ class BatchManager:
                 item.status, item.run_id, item.finished_at = "error", run.id, datetime.now()
                 item.error = run.error or "A análise foi parada."
 
-        self._edit(comparison.batch_id, change)
+        self._edit(batch_id, change)

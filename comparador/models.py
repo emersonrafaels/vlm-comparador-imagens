@@ -40,7 +40,7 @@ class Comparison(BaseModel):
     created_at: datetime
     images: list[ImageItem]
     pdfs: list[str] = []
-    batch_id: str | None = Field(None, description="lote de que veio; fica fora da lista de comparações")
+    batch_id: str | None = Field(None, description="primeira rodada do backtest de que veio; fica fora da lista de comparações")
 
 
 class PairSpec(BaseModel):
@@ -195,6 +195,7 @@ class Run(BaseModel):
 
     id: str
     comparison_id: str
+    batch_id: str | None = Field(None, description="rodada do backtest a que pertence; vazio numa análise avulsa")
     created_at: datetime
     status: RunStatus = "running"
     stage: Stage | None = None
@@ -221,7 +222,7 @@ class Run(BaseModel):
 
 
 class GroupResult(BaseModel):
-    """Um grupo na linha de um relatório do lote."""
+    """Um grupo na linha de um relatório do backtest."""
 
     n: int
     subject: str
@@ -235,7 +236,7 @@ class GroupResult(BaseModel):
 
 
 class ItemResult(BaseModel):
-    """O que um relatório do lote mostra na tela e na planilha."""
+    """O que um relatório do backtest mostra na tela e na planilha."""
 
     service: ServiceVerdict
     headline: str
@@ -253,11 +254,12 @@ class ItemResult(BaseModel):
 
 
 ItemStatus = Literal["queued", "running", "done", "error"]
+ItemStage = Literal["reading"] | Stage
 BatchStatus = Literal["receiving", "running", "stopping", "done", "canceled", "interrupted"]
 
 
 class BatchItem(BaseModel):
-    """Um relatório do lote: um PDF ou as fotos de uma pasta. O arquivo que não deu para ler também tem uma linha."""
+    """Um relatório do backtest: um PDF ou as fotos de uma pasta. O arquivo que não deu para ler também tem uma linha."""
 
     id: str
     file: str = Field(description="nome do PDF ou da pasta das fotos")
@@ -265,6 +267,7 @@ class BatchItem(BaseModel):
     folder: str = Field("", description="subpasta de origem, só para a tela e a planilha")
     size_bytes: int
     status: ItemStatus = "queued"
+    stage: ItemStage | None = Field(None, description="etapa em que está, enquanto é analisado")
     refused: bool = Field(False, description="arquivo não aceito ou acima do limite: não há o que repetir")
     error: str | None = None
     comparison_id: str | None = None
@@ -278,11 +281,17 @@ class BatchItem(BaseModel):
 
 
 class Batch(BaseModel):
-    """Vários PDFs e conjuntos de fotos com o mesmo pedido; cada um vira uma comparação."""
+    """Uma rodada de um backtest: vários PDFs e conjuntos de fotos com o mesmo pedido; cada um vira uma comparação.
+
+    As rodadas seguintes usam as comparações da primeira, com outro pedido ou outro modelo.
+    """
 
     id: str
     title: str
+    group: str = Field("", description="id da primeira rodada; vazio se é ela mesma")
+    round: int = 1
     created_at: datetime
+    started_at: datetime | None = Field(None, description="início da execução atual (ou da última)")
     finished_at: datetime | None = None
     status: BatchStatus = "receiving"
     mode: Literal["api", "simulated"]
@@ -290,12 +299,81 @@ class Batch(BaseModel):
     main_model: str
     fast_model: str
     effort: str = ""
+    refresh: bool = Field(False, description="chama o modelo mesmo quando há resposta guardada")
+    prompts_version: str = ""
+    attempt: int = Field(0, description="quantas vezes começou ou continuou")
+    elapsed_s: float = Field(0, description="tempo das execuções já encerradas, sem as pausas")
     items: list[BatchItem] = []
+
+    @property
+    def root(self) -> str:
+        return self.group or self.id
+
+
+CallStatus = Literal["queued", "running", "done", "error", "canceled"]
+
+
+class CallTrace(BaseModel):
+    """Uma chamada ao modelo no acompanhamento da rodada, da fila ao fim."""
+
+    id: str
+    item_id: str = ""
+    attempt: int = 1
+    task: str
+    label: str
+    status: CallStatus = "queued"
+    queued_at: datetime
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    from_cache: bool = False
+    cost_usd: float = 0
+    error: str | None = None
+
+
+class LogLine(BaseModel):
+    time: datetime
+    level: Literal["info", "warning", "error"] = "info"
+    item_id: str = ""
+    text: str
+
+
+class CallTotals(BaseModel):
+    """Contagem das chamadas da rodada; as que não chegaram a ser feitas ficam de fora."""
+
+    expected: int = 0
+    done: int = 0
+    running: int = 0
+    queued: int = 0
+    errors: int = 0
+    from_cache: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_brl: float = 0
+
+
+class BatchProgress(BaseModel):
+    """Acompanhamento de uma rodada. Os horários são do servidor: a tela usa `now`, e não o relógio do navegador."""
+
+    now: datetime
+    attempt: int
+    started_at: datetime | None
+    elapsed_s: float
+    eta_s: float | None = Field(None, description="previsão do que falta; vazia enquanto poucos relatórios terminaram")
+    totals: CallTotals
+    calls: list[CallTrace] = Field(description="da execução atual: as abertas e as últimas encerradas, ou todas")
+    n_calls: int = Field(description="chamadas da execução atual, inclusive as que não vieram em `calls`")
+    log: list[LogLine]
 
 
 class BatchSummary(BaseModel):
     id: str
     title: str
+    group: str = Field(description="id da primeira rodada")
+    round: int
+    main_model: str
     created_at: datetime
     status: BatchStatus
     mode: str

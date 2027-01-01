@@ -6,6 +6,11 @@ export const brl4 = (v: number | null | undefined) =>
   (v ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2, maximumFractionDigits: 4 });
 export const pct = (v: number | null | undefined, decimals = 0) => (v === null || v === undefined ? "—" : `${(100 * v).toFixed(decimals).replace(".", ",")}%`);
 export const secs = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`);
+/** Duração para a tela: "42 s", "3 min 05 s", "1 h 12 min". */
+export const duration = (v: number) => {
+  const s = Math.round(v), two = (n: number) => String(n).padStart(2, "0");
+  return v > 0 && v < 1 ? "<1 s" : s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${two(s % 60)} s` : `${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))} min`;
+};
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
 export const when = (s: string) => new Date(s).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 export const modelName = (id: string) => id.split(":").slice(1).join(":") || id;
@@ -55,6 +60,8 @@ export const SERVICE: Record<Service, { label: string; color: string; soft: stri
   not_applicable: { label: "Não se aplica", color: "#5e6b7e", soft: "#eef2f6", mark: "#c3ccd8" },
 };
 export const SERVICES: Service[] = ["executed", "partial", "not_executed", "undetermined", "not_applicable"];
+
+export const EFFORT: Record<string, string> = { "": "Padrão do modelo", low: "Baixo", medium: "Médio", high: "Alto", xhigh: "Muito alto", max: "Máximo" };
 
 export const PAIRING: Record<PairingMode, string> = {
   auto: "automática",
@@ -140,7 +147,8 @@ export const GLOSSARY: Record<string, { term: string; text: string }> = {
   changed: { term: "Área com diferença", text: "Percentual da área comum às duas imagens em que os pixels mudaram, já descontada a diferença geral de luz. Só existe quando há alinhamento." },
   level: { term: "Tamanho da mudança", text: "Avaliação do modelo sobre o conjunto das mudanças reais do grupo: sem mudança, pouca, moderada ou grande." },
   service: { term: "Serviço executado?", text: "Parecer sobre o serviço que as fotos documentam. O modelo dá um para cada grupo; o do conjunto é calculado: executado só se todos os grupos estão executados, parcial se há pendência ou grupos divergentes. Não aparece quando as imagens não são de um serviço." },
-  batch: { term: "Lote", text: "Vários PDFs e fotos analisados com o mesmo pedido. Cada PDF vira um relatório, e as fotos de uma mesma pasta também. Cada relatório abre como qualquer comparação, e o conjunto sai numa base em Excel." },
+  batch: { term: "Backtest", text: "Vários PDFs e fotos analisados com o mesmo pedido. Cada PDF vira um relatório, e as fotos de uma mesma pasta também. Cada relatório abre como qualquer comparação, e o conjunto sai numa base em Excel." },
+  round: { term: "Rodada", text: "Uma execução do backtest. Os mesmos relatórios podem rodar de novo com outro pedido ou outro modelo, sem novo envio, e duas rodadas podem ser comparadas lado a lado." },
   review: { term: "Conferir", text: "O relatório tem algo que pede o olhar de uma pessoa: não deu para confirmar, um grupo falhou, as fotos podem não ser do mesmo lugar ou a confiança é baixa." },
   relevance: { term: "Relevância", text: "Quanto a mudança importa para o pedido que você escreveu." },
   confidence: { term: "Confiança", text: "Quanto o modelo está certo de que a mudança é real, e não efeito de ângulo, luz ou foco." },

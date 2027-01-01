@@ -38,7 +38,7 @@ export const SLIDES: Slide[] = [
   },
   {
     icon: FolderOpen, tone: "#0f6f7c", title: "Vários relatórios de uma vez",
-    text: "Na seção Lote, escolha vários PDFs e fotos, ou uma pasta inteira. Tudo é analisado com o mesmo pedido, e você acompanha o andamento.",
+    text: "Na seção Backtest, envie vários PDFs e fotos, ou uma pasta inteira. Você acompanha a execução ao vivo e pode repetir com outro modelo para comparar.",
     points: [
       { icon: ListChecks, text: <>Um parecer por relatório: <b>executado, parcial, não executado</b> ou não dá para confirmar</> },
       { icon: RotateCcw, text: <>Pare, continue e repita só o que falhou, sem perder o que está pronto</> },

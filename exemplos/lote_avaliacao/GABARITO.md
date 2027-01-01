@@ -6,13 +6,13 @@ O texto dos PDFs é neutro de propósito: não conta o que mudou nem se o servi�
 
 ## Como rodar
 
-No painel: **Lote** → **Novo lote** → **Escolher arquivos** → os três PDFs desta pasta. No terminal:
+No painel: **Backtest** → **Novo backtest** → **Escolher arquivos** → os três PDFs desta pasta. No terminal:
 
 ```bash
-python main.py --batch exemplos/lote_avaliacao
+python main.py --backtest exemplos/lote_avaliacao
 ```
 
-Use o mesmo pedido em todas as rodadas que quiser comparar. Sugestão, que não entrega a resposta:
+Para testar outro modelo, use **Nova rodada** e depois **Comparar rodadas**. O painel mostra onde as rodadas divergem, e a nota contra este gabarito é dada por uma pessoa. Use o mesmo pedido em todas as rodadas que quiser comparar. Sugestão, que não entrega a resposta:
 
 > Compare o antes e o depois de cada vista. Liste tudo o que mudou, inclusive os detalhes pequenos, e diga se o serviço foi executado, o que ficou pendente e se há algo que precise ser verificado.
 
