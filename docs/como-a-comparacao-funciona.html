@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como a comparação funciona | Comparador de Imagens</title>
+<meta name="description" content="O caminho de uma foto, do envio até a resposta.">
+<link rel="icon" href="assets/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/estilo.css">
+<script src="assets/busca.js" defer></script>
+<script src="assets/docs.js" defer></script>
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="topo">
+<a class="marca" href="index.html"><img src="assets/icone.svg" alt="" width="34" height="34"><div>Comparador de Imagens<span>Documentação</span></div></a>
+<button class="abrir-busca" type="button" aria-label="Buscar na documentação" hidden><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5"/><path d="m11.5 11.5 4.5 4.5"/></svg><span>Buscar</span><kbd>/</kbd></button>
+<button class="abrir-menu" type="button" aria-label="Abrir as páginas" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
+</header>
+<div class="quadro">
+<nav class="paginas" aria-label="Páginas">
+<ul>
+<li><a href="index.html">Início</a></li>
+<li><a href="produto.html">O produto</a></li>
+<li><a href="como-a-comparacao-funciona.html" aria-current="page">Como a comparação funciona</a></li>
+<li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
+<li><a href="como-ler-o-resultado.html">Como ler o resultado</a></li>
+<li><a href="lote-e-base-em-excel.html">Lote e base em Excel</a></li>
+<li><a href="configuracao-e-operacao.html">Configuração e operação</a></li>
+</ul>
+</nav>
+<aside class="nesta" aria-label="Nesta página" hidden></aside>
+<main class="texto" id="conteudo">
+<h1>Como a comparação funciona</h1>
+<p>Este documento acompanha uma foto do envio até a resposta. Só parte do caminho usa modelo de IA. O resto é programa comum, com resultado previsível e sem custo por uso.</p>
+<p>Mude as opções para ver quais etapas rodam e quantas vezes o modelo é chamado.</p>
+<div class="ferramenta" data-ferramenta="caminho">
+<form class="controles" hidden>
+<fieldset>
+<legend>O que foi enviado</legend>
+<div class="opcoes">
+<label><input type="radio" name="envio" value="duas"><span>Duas fotos</span></label>
+<label><input type="radio" name="envio" value="com" checked><span>Fotos com local e momento na legenda</span></label>
+<label><input type="radio" name="envio" value="sem"><span>Fotos sem legenda</span></label>
+</div>
+</fieldset>
+<fieldset>
+<legend>Locais (grupos)</legend>
+<div class="contador"><button type="button" data-passo="-1" aria-label="Um grupo a menos">−</button><output>4</output><button type="button" data-passo="1" aria-label="Um grupo a mais">+</button></div>
+</fieldset>
+</form>
+<p class="total" aria-live="polite" hidden></p>
+<p class="legenda"><span>Programa, sem custo por uso</span><span class="modelo">Agente, chama o modelo</span></p>
+<ol class="passos">
+<li data-etapa="leitura"><strong>Leitura</strong><span class="conta"></span><p>Extrai e normaliza as fotos, com a legenda e a seção de cada uma.</p></li>
+<li data-etapa="grupos"><strong>Grupos pelas legendas</strong><span class="conta"></span><p>Junta o antes, o durante e o depois de cada local, se os textos bastarem.</p></li>
+<li data-etapa="agente-grupos" data-quem="modelo"><strong>Agente de grupos</strong><span class="conta">0 ou 1 chamada</span><p>Modelo rápido. Só entra quando as legendas não bastam.</p></li>
+<li data-etapa="alinhamento"><strong>Alinhamento</strong><span class="conta"></span><p>Encaixa uma foto na outra e mede a diferença de pixels (OpenCV).</p></li>
+<li data-etapa="comparacao" data-quem="modelo"><strong>Agente comparador</strong><span class="conta">1 chamada por grupo</span><p>Modelo principal. Um pedido por grupo, três ao mesmo tempo.</p></li>
+<li data-etapa="parecer"><strong>Parecer do conjunto</strong><span class="conta"></span><p>Calculado por regra a partir do parecer de cada grupo.</p></li>
+<li data-etapa="sintese" data-quem="modelo"><strong>Agente de síntese</strong><span class="conta">1 chamada, com dois ou mais grupos</span><p>Modelo rápido. Escreve a conclusão a partir dos resultados, sem ver as fotos.</p></li>
+</ol>
+</div>
+<h2 id="leitura-das-fotos">Leitura das fotos</h2>
+<p><strong>Do PDF</strong>, o programa extrai as imagens na ordem de leitura da página, de cima para baixo e da esquerda para a direita. Cada linha de texto vai para a foto mais próxima e vira a legenda dela. Logotipos, ícones e fundos repetidos são descartados.</p>
+<p><strong>Títulos de seção</strong> como &quot;ANTES&quot;, &quot;Durante a pintura&quot; ou &quot;Pós-pintura&quot; valem para todas as fotos até o próximo título, mesmo em outra página. Isso resolve o relatório vertical, em que o antes e o depois do mesmo local ficam a páginas de distância.</p>
+<p><strong>O momento da foto</strong> (antes, durante ou depois) sai da seção, da legenda ou do nome do arquivo. O programa reconhece variações como &quot;situação encontrada&quot;, &quot;em execução&quot; e &quot;serviço concluído&quot;.</p>
+<p><strong>Cada foto é normalizada:</strong> gira conforme a câmera registrou, é reduzida a no máximo 3.000 pixels no lado maior e gravada em JPEG. A data do EXIF é guardada à parte.</p>
+<h2 id="formacao-dos-grupos">Formação dos grupos</h2>
+<p>Um <strong>grupo</strong> reúne as fotos do mesmo local, em ordem de tempo. Tem o antes, o depois e, se houver, fotos do durante. Um PDF pode ter grupos de tamanhos diferentes.</p>
+<p>No modo <strong>automático</strong>, o primeiro critério que servir decide:</p>
+<ol>
+<li><strong>São só duas fotos.</strong> Formam um grupo. A legenda ou o nome do arquivo define a ordem; sem isso, vale a ordem de envio.</li>
+<li><strong>As legendas contam a história inteira.</strong> Se toda foto diz o local e o momento, o programa agrupa sozinho. Exemplo: &quot;Hall&quot; nas seções Antes, Durante e Pós vira um grupo de três fotos.</li>
+<li><strong>Falta informação.</strong> O agente de grupos olha miniaturas das fotos e os textos ao lado e decide.</li>
+</ol>
+<p>A pessoa também pode escolher o modo <strong>em sequência</strong> (de duas em duas, de três em três) ou formar os grupos <strong>à mão</strong>.</p>
+<p>Fotos sem par ficam em <em>Imagens fora dos grupos</em>, com o motivo. Se um grupo passa do limite de fotos, saem as últimas do durante; o antes e o depois ficam sempre.</p>
+<figure>
+<button class="foto" type="button" aria-label="Ampliar: Aba Imagens e pedido com quatro grupos de três fotos, formados pelas legendas"><img src="imagens/leitura.jpg" alt="Aba Imagens e pedido com quatro grupos de três fotos, formados pelas legendas" width="1424" height="1256" loading="lazy"></button>
+<figcaption>Os quatro grupos deste PDF foram formados só pelas seções e legendas, sem chamar modelo. Os números são a posição da foto no documento.</figcaption>
+</figure>
+<h2 id="alinhamento-e-mapa-de-diferencas">Alinhamento e mapa de diferenças</h2>
+<p>Duas fotos do mesmo lugar quase nunca têm o mesmo enquadramento. Para a cortina e a sobreposição compararem o mesmo ponto, o programa:</p>
+<ol>
+<li>procura pontos em comum nas duas fotos (cantos, letras, bordas);</li>
+<li>calcula a transformação que leva a segunda foto ao quadro da primeira;</li>
+<li>recusa o encaixe se ele não for confiável: poucos pontos, pontos concentrados num só objeto ou deformação sem sentido;</li>
+<li>desconta a diferença geral de luz e cor e marca os pontos que ainda diferem.</li>
+</ol>
+<p>Daí saem o <strong>mapa de diferenças</strong> e a <strong>área com diferença</strong> (%). Em grupos com três ou mais fotos, a medida é feita do antes ao depois e também em cada etapa.</p>
+<figure>
+<button class="foto" type="button" aria-label="Ampliar: Mapa de diferenças sobre a foto do depois, com as mudanças numeradas"><img src="imagens/mapa.jpg" alt="Mapa de diferenças sobre a foto do depois, com as mudanças numeradas" width="1232" height="780" loading="lazy"></button>
+<figcaption>O mapa pinta de amarelo a vermelho onde os pixels mudaram. A lixeira e o rodapé também têm contornos, embora não tenham mudado: é sobra do encaixe.</figcaption>
+</figure>
+<blockquote>
+<p><strong>O mapa mede pixels e não entende a cena.</strong> Sombra, reflexo e uma pessoa passando também aparecem nele. Ele é apoio visual: <strong>não é enviado ao modelo e não influencia o parecer.</strong> Uma área de 2% pode ser a mudança mais importante, e uma de 40% pode ser só luz.</p>
+</blockquote>
+<p>Sem encaixe confiável, o painel avisa e recomenda o modo lado a lado. A comparação pelo modelo continua normalmente.</p>
+<h2 id="comparacao-de-cada-grupo">Comparação de cada grupo</h2>
+<p>Cada grupo vira <strong>um pedido separado</strong> ao modelo principal, com todas as fotos dele juntas. Por padrão, três grupos são comparados ao mesmo tempo. Um grupo não sabe do outro, o que evita misturar locais.</p>
+<p>O modelo recebe, nesta ordem:</p>
+<ol>
+<li>as instruções do agente comparador;</li>
+<li>cada foto, precedida de um rótulo com o momento, o tamanho em pixels, a data, a seção e a legenda;</li>
+<li>o nome do local e o pedido da pessoa.</li>
+</ol>
+<p>E devolve campos fixos, como a lista de mudanças, a resposta, o parecer e o que não dá para afirmar. O passo a passo do raciocínio pedido está em <a href="agentes-e-prompts.html">Agentes e prompts</a>.</p>
+<p><strong>As marcações na foto</strong> também vêm do modelo, que informa a caixa de cada mudança em pixels. Para a posição bater, cada foto é enviada já no tamanho que o modelo processa. O programa converte a caixa em fração da imagem, corta o que passa da borda e descarta caixas vazias.</p>
+<figure>
+<button class="foto" type="button" aria-label="Ampliar: Comparador visual com antes, durante e depois e as mudanças numeradas; abaixo, a análise"><img src="imagens/comparador.jpg" alt="Comparador visual com antes, durante e depois e as mudanças numeradas; abaixo, a análise" width="1424" height="1256" loading="lazy"></button>
+<figcaption>O mesmo número identifica a mudança em todas as fotos e na lista.</figcaption>
+</figure>
+<h2 id="parecer-e-sintese">Parecer e síntese</h2>
+<p>O <strong>parecer do conjunto</strong> é calculado por regra fixa a partir do parecer de cada grupo, sem modelo. Assim, a conclusão não contradiz os grupos. A regra está em <a href="como-ler-o-resultado.html#parecer-do-conjunto">Como ler o resultado</a>.</p>
+<p>Com dois ou mais grupos, o <strong>agente de síntese</strong> escreve a conclusão. Ele lê os resultados já prontos e o parecer calculado. <strong>Não vê as fotos</strong>, para não criar fatos novos nessa etapa.</p>
+<h2 id="quando-algo-da-errado">Quando algo dá errado</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Situação</th>
+<th scope="col">O que acontece</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Um grupo falha</td>
+<td>Os outros continuam, e a tela mostra o motivo naquele grupo</td>
+</tr>
+<tr>
+<td>Todos os grupos falham</td>
+<td>A análise termina em erro</td>
+</tr>
+<tr>
+<td>A formação dos grupos falha</td>
+<td>A análise termina em erro; dá para formar os grupos à mão</td>
+</tr>
+<tr>
+<td>A síntese falha</td>
+<td>Os grupos valem normalmente, com um aviso no topo</td>
+</tr>
+<tr>
+<td>As fotos não se encaixam</td>
+<td>A comparação segue; só os modos sobrepostos perdem o sentido</td>
+</tr>
+<tr>
+<td>A pessoa para a análise</td>
+<td>O que já foi pedido ao modelo termina; o resto não é enviado</td>
+</tr>
+</tbody></table>
+</div>
+<nav class="seguir" aria-label="Continuar a leitura">
+<a href="produto.html"><span>Página anterior</span>O produto</a>
+<a class="proxima" href="agentes-e-prompts.html"><span>Próxima página</span>Agentes e prompts</a>
+</nav>
+</main>
+</div>
+</body>
+</html>

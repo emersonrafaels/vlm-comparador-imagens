@@ -54,8 +54,8 @@ export function ComparisonList(p: Props) {
           return (
             <li key={c.id}>
               <button type="button" onClick={() => p.open(c.id)} aria-current={on ? "true" : undefined} className={`flex w-full gap-3 border-l-4 px-3 py-3 text-left transition-colors ${on ? "border-blueprint bg-blueprint-soft/60" : "border-transparent hover:bg-paper/70"}`}>
-                <span className="grid h-14 w-24 shrink-0 grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line">
-                  {c.thumbs.map((t, i) => <img key={i} src={fileUrl(c.id, "images", t)} alt="" loading="lazy" className="size-full min-h-0 object-cover" />)}
+                <span className="flex h-14 w-24 shrink-0 gap-px overflow-hidden rounded-md border border-line bg-line">
+                  {c.thumbs.map((t, i) => <img key={i} src={fileUrl(c.id, "images", t)} alt="" loading="lazy" className="h-full w-0 flex-1 object-cover" />)}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 text-sm font-semibold leading-snug">{c.title}</span>
@@ -91,7 +91,7 @@ function Rail({ items, focus, open, create, creating, setCollapsed }: Props) {
             <Tooltip className="flex" content={<><b>{c.title}</b><br />{c.last?.change_level ? `${LEVEL[c.last.change_level].label} · ${plural(c.last.n_changes, "mudança")}` : "Sem resultado"}</>}>
               <button type="button" onClick={() => open(c.id)} aria-label={`Abrir ${c.title}`} aria-current={focus === c.id ? "true" : undefined}
                 className={`relative h-11 w-14 overflow-hidden rounded-lg border-2 ${focus === c.id ? "border-blueprint" : "border-line hover:border-blueprint/50"}`}>
-                <img src={fileUrl(c.id, "images", c.thumbs[1] ?? c.thumbs[0])} alt="" loading="lazy" className="size-full object-cover" />
+                <img src={fileUrl(c.id, "images", c.thumbs[c.thumbs.length - 1])} alt="" loading="lazy" className="size-full object-cover" />
                 <span className="absolute inset-x-0 bottom-0 h-1.5" style={{ background: c.last?.change_level ? LEVEL[c.last.change_level].mark : "#fff" }} />
               </button>
             </Tooltip>

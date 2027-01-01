@@ -1,8 +1,9 @@
 /** Fotos do relatório: reduzidas e com as marcações numeradas desenhadas, como no comparador. */
 import { fileUrl, type Box, type ComparisonDetail, type Run } from "../api";
-import { KIND } from "../format";
+import { KIND, boxAt, specImages } from "../format";
 
-export interface PairImages { before: string | null; after: string | null }
+/** Fotos por linha no relatório: até três; quatro ficam em duas linhas de duas. */
+export const photoColumns = (n: number) => (n === 2 || n === 4 ? 2 : 3);
 interface Drawn { n: number; box: Box; color: string }
 
 async function draw(url: string, marks: Drawn[], max = 1000): Promise<string | null> {
@@ -33,17 +34,14 @@ async function draw(url: string, marks: Drawn[], max = 1000): Promise<string | n
   }
 }
 
-/** Antes e depois de cada par, pelo número do par. */
-export async function collectImages(c: ComparisonDetail, run: Run): Promise<Map<number, PairImages>> {
+/** Fotos de cada grupo, do antes ao depois, pelo número do grupo. */
+export async function collectImages(c: ComparisonDetail, run: Run): Promise<Map<number, (string | null)[]>> {
   const files = new Map(c.images.map((i) => [i.id, i.file]));
-  const out = new Map<number, PairImages>();
+  const out = new Map<number, (string | null)[]>();
   for (const p of run.pairs) {
-    const marks = (side: "before_box" | "after_box") => (p.analysis?.changes ?? []).flatMap((x) => (x[side] ? [{ n: x.n, box: x[side], color: KIND[x.kind].color }] : []));
-    const [before, after] = await Promise.all([
-      draw(fileUrl(c.id, "images", files.get(p.spec.before) ?? ""), marks("before_box")),
-      draw(fileUrl(c.id, "images", files.get(p.spec.after) ?? ""), marks("after_box")),
-    ]);
-    out.set(p.n, { before, after });
+    const ids = specImages(p.spec);
+    const marks = (i: number) => (p.analysis?.changes ?? []).flatMap((x) => { const box = boxAt(x, i, ids.length); return box ? [{ n: x.n, box, color: KIND[x.kind].color }] : []; });
+    out.set(p.n, await Promise.all(ids.map((id, i) => draw(fileUrl(c.id, "images", files.get(id) ?? ""), marks(i)))));
   }
   return out;
 }

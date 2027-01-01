@@ -7,9 +7,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from .llm_schemas import ChangeKind, ChangeLevel, Level, YesNo, YesPartialNo
+from .llm_schemas import ChangeKind, ChangeLevel, Level, ServiceVerdict, YesNo, YesPartialNo
 
-Moment = Literal["before", "after"]
+Moment = Literal["before", "during", "after"]
 PairingMode = Literal["auto", "sequence", "manual"]
 RunStatus = Literal["running", "done", "error", "canceled"]
 
@@ -24,7 +24,8 @@ class ImageItem(BaseModel):
     pdf: str | None = Field(None, description="PDF de origem (arquivo em original/)")
     page: int | None = None
     caption: str = Field("", description="texto ao lado da imagem no PDF")
-    hint: Moment | None = Field(None, description="momento sugerido pela legenda ou pelo nome do arquivo")
+    section: str = Field("", description="título da seção do PDF em que a imagem está, ex.: 'Durante a pintura'")
+    hint: Moment | None = Field(None, description="momento sugerido pela seção, pela legenda ou pelo nome do arquivo")
     width: int
     height: int
     size_bytes: int
@@ -39,15 +40,23 @@ class Comparison(BaseModel):
     created_at: datetime
     images: list[ImageItem]
     pdfs: list[str] = []
+    batch_id: str | None = Field(None, description="lote de que veio; fica fora da lista de comparações")
 
 
 class PairSpec(BaseModel):
+    """Um grupo: duas ou mais fotos do mesmo lugar, do antes ao depois. Sem `during`, é um par simples."""
+
     before: str
+    during: list[str] = Field(default=[], description="fotos entre o antes e o depois, na ordem")
     after: str
     subject: str = ""
     reason: str = ""
     basis: Literal["caption", "visual", "sequence", "manual"] = "manual"
     confidence: Level | None = None
+
+    @property
+    def images(self) -> list[str]:
+        return [self.before, *self.during, self.after]
 
 
 class Unpaired(BaseModel):
@@ -64,6 +73,13 @@ class Box(BaseModel):
     h: float
 
 
+class DuringState(BaseModel):
+    """Como o item de uma mudança aparece numa foto do durante."""
+
+    state: str = ""
+    box: Box | None = None
+
+
 class Change(BaseModel):
     n: int
     title: str
@@ -75,10 +91,12 @@ class Change(BaseModel):
     confidence: Level
     before_box: Box | None = None
     after_box: Box | None = None
+    during: list[DuringState] = Field(default=[], description="um por foto do durante, na ordem")
+    first_image: int | None = Field(None, description="posição no grupo (1 = antes) da foto em que a mudança aparece primeiro")
 
 
 class PairAnalysis(BaseModel):
-    """O que o modelo viu num par."""
+    """O que o modelo viu num grupo."""
 
     same_scene: YesPartialNo
     same_scene_reason: str
@@ -89,10 +107,16 @@ class PairAnalysis(BaseModel):
     change_level: ChangeLevel
     summary: str
     prompt_answer: str
+    answer_points: list[str] = Field(default=[], description="a resposta em tópicos; vazia em análises antigas")
+    service: ServiceVerdict = Field("not_applicable", description="o serviço que as fotos documentam foi executado?")
+    service_reason: str = ""
+    pending: list[str] = []
     changes: list[Change]
     unchanged: list[str]
     capture_differences: list[str]
     limitations: list[str]
+    during_descriptions: list[str] = Field(default=[], description="uma por foto do durante")
+    steps: list[str] = Field(default=[], description="o que aconteceu entre cada foto e a seguinte; vazia com duas fotos")
 
 
 class PixelDiff(BaseModel):
@@ -118,7 +142,8 @@ class PairResult(BaseModel):
     spec: PairSpec
     status: Literal["queued", "running", "done", "error"] = "queued"
     error: str | None = None
-    diff: PixelDiff | None = None
+    diff: PixelDiff | None = Field(None, description="do antes ao depois")
+    step_diffs: list[PixelDiff | None] = Field(default=[], description="de cada foto à seguinte; vazia com duas fotos")
     analysis: PairAnalysis | None = None
 
 
@@ -155,8 +180,18 @@ class LlmCall(BaseModel):
 Stage = Literal["pairing", "alignment", "comparison", "synthesis"]
 
 
+def overall_service(pairs: list[PairResult]) -> ServiceVerdict:
+    """Parecer do conjunto a partir do parecer de cada grupo. É conta, não opinião do modelo: a base não se contradiz."""
+    seen = {p.analysis.service if p.analysis else "undetermined" for p in pairs} - {"not_applicable"}
+    if not seen:
+        return "not_applicable"
+    if "partial" in seen or {"executed", "not_executed"} <= seen:
+        return "partial"
+    return seen.pop() if len(seen) == 1 else "undetermined"
+
+
 class Run(BaseModel):
-    """Uma análise: o pedido, os pares e o resultado."""
+    """Uma análise: o pedido, os grupos (`pairs`) e o resultado."""
 
     id: str
     comparison_id: str
@@ -170,6 +205,7 @@ class Run(BaseModel):
     mode: Literal["api", "simulated"]
     prompt: str
     pairing: PairingMode
+    group_size: int = Field(2, description="fotos por grupo, com pairing = sequence")
     main_model: str
     fast_model: str
     effort: str = ""
@@ -177,10 +213,97 @@ class Run(BaseModel):
     pairs: list[PairResult] = []
     unpaired: list[Unpaired] = []
     synthesis: Synthesis | None = None
+    service: ServiceVerdict = Field("not_applicable", description="parecer do conjunto (ver overall_service)")
     calls: list[LlmCall] = []
     cost_usd: float = 0
     cost_brl: float = 0
     duration_s: float = 0
+
+
+class GroupResult(BaseModel):
+    """Um grupo na linha de um relatório do lote."""
+
+    n: int
+    subject: str
+    thumbs: list[str] = Field(description="arquivos das fotos, do antes ao depois")
+    service: ServiceVerdict
+    service_reason: str = ""
+    pending: list[str] = []
+    change_level: ChangeLevel | None = None
+    n_changes: int = 0
+    error: str | None = None
+
+
+class ItemResult(BaseModel):
+    """O que um relatório do lote mostra na tela e na planilha."""
+
+    service: ServiceVerdict
+    headline: str
+    reasons: list[str] = Field(description="motivo do parecer, por grupo")
+    pending: list[str]
+    attention: list[str]
+    review: list[str] = Field(description="por que uma pessoa precisa conferir; vazia se não precisa")
+    n_changes: int
+    change_level: ChangeLevel | None
+    groups: list[GroupResult]
+
+    @property
+    def failed_groups(self) -> int:
+        return sum(bool(g.error) for g in self.groups)
+
+
+ItemStatus = Literal["queued", "running", "done", "error"]
+BatchStatus = Literal["receiving", "running", "stopping", "done", "canceled", "interrupted"]
+
+
+class BatchItem(BaseModel):
+    """Um relatório do lote: um PDF ou as fotos de uma pasta. O arquivo que não deu para ler também tem uma linha."""
+
+    id: str
+    file: str = Field(description="nome do PDF ou da pasta das fotos")
+    photos: list[str] = Field(default=[], description="nomes das fotos, na ordem de chegada; vazia se é um PDF")
+    folder: str = Field("", description="subpasta de origem, só para a tela e a planilha")
+    size_bytes: int
+    status: ItemStatus = "queued"
+    refused: bool = Field(False, description="arquivo não aceito ou acima do limite: não há o que repetir")
+    error: str | None = None
+    comparison_id: str | None = None
+    run_id: str | None = None
+    n_images: int = 0
+    n_unpaired: int = 0
+    cost_brl: float = 0
+    duration_s: float = 0
+    finished_at: datetime | None = None
+    result: ItemResult | None = None
+
+
+class Batch(BaseModel):
+    """Vários PDFs e conjuntos de fotos com o mesmo pedido; cada um vira uma comparação."""
+
+    id: str
+    title: str
+    created_at: datetime
+    finished_at: datetime | None = None
+    status: BatchStatus = "receiving"
+    mode: Literal["api", "simulated"]
+    prompt: str
+    main_model: str
+    fast_model: str
+    effort: str = ""
+    items: list[BatchItem] = []
+
+
+class BatchSummary(BaseModel):
+    id: str
+    title: str
+    created_at: datetime
+    status: BatchStatus
+    mode: str
+    n_items: int
+    n_done: int
+    n_errors: int
+    services: dict[str, int] = Field(description="quantos relatórios prontos em cada parecer")
+    cost_brl: float
 
 
 class RunSummary(BaseModel):
@@ -192,7 +315,7 @@ class RunSummary(BaseModel):
     main_model: str
     n_pairs: int
     n_changes: int
-    change_level: ChangeLevel | None = Field(None, description="o maior nível entre os pares")
+    change_level: ChangeLevel | None = Field(None, description="o maior nível entre os grupos")
     headline: str = ""
     cost_brl: float
     duration_s: float
@@ -211,3 +334,4 @@ class ComparisonSummary(BaseModel):
 
 class ComparisonDetail(Comparison):
     runs: list[RunSummary] = []
+    caption_groups: list[list[str]] = Field(default=[], description="grupos que as legendas definem; vazia se não bastam")

@@ -5,6 +5,7 @@ Diferenças para `pdf_photos` (pypdf), pensado para o relatório em formato chec
   lado a lado, a da esquerda vem primeiro;
 - a mesma foto usada duas vezes aparece duas vezes (é um achado numa comparação); só sai o que se repete como logotipo;
 - cada linha de texto vai para a imagem mais próxima, acima, abaixo ou ao lado: "Antes" e "Depois" não se misturam;
+- título de seção ("Antes da pintura", "Pós-pintura") acompanha todas as fotos até o próximo, mesmo em outra página;
 - PDF sem imagem embutida (desenho vetorial, exportado de CAD ou de tela) vira uma imagem por página.
 """
 
@@ -14,6 +15,7 @@ import hashlib
 import io
 import threading
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +40,7 @@ class PdfImage:
     data: bytes
     page: int
     caption: str = ""
+    section: str = ""  # título da seção em que a imagem está
     full_page: bool = False
     raw_jpeg: bytes | None = field(default=None, repr=False)  # JPEG original, quando há (mantém o EXIF)
 
@@ -46,8 +49,13 @@ class PdfError(ValueError):
     """PDF que não abre: corrompido, protegido por senha ou grande demais."""
 
 
-def read_pdf_images(pdf: Path, max_pages: int = 100, render_scale: float = 2.0) -> list[PdfImage]:
+def read_pdf_images(
+    pdf: Path, max_pages: int = 100, render_scale: float = 2.0, is_section: Callable[[str], bool] = lambda _: False
+) -> list[PdfImage]:
     """Imagens do PDF na ordem de leitura; sem imagem embutida, uma por página desenhada.
+
+    Args:
+        is_section: diz se uma linha de texto pode ser título de seção.
 
     Raises:
         PdfError: o arquivo não abre como PDF, pede senha ou passa de `max_pages`.
@@ -62,7 +70,7 @@ def read_pdf_images(pdf: Path, max_pages: int = 100, render_scale: float = 2.0) 
         try:
             if len(doc) > max_pages:
                 raise PdfError(f"o PDF tem {len(doc)} páginas; o limite é {max_pages}")
-            found = _embedded(doc)
+            found = _embedded(doc, is_section)
             if found:
                 return found
             out = []
@@ -73,10 +81,10 @@ def read_pdf_images(pdf: Path, max_pages: int = 100, render_scale: float = 2.0) 
             doc.close()
 
 
-def _embedded(doc) -> list[PdfImage]:
+def _embedded(doc, is_section: Callable[[str], bool]) -> list[PdfImage]:
     import pypdfium2.raw as raw
 
-    items: list[tuple[PdfImage, str, bool]] = []  # imagem, impressão digital, se tem tamanho de logotipo ou de fundo
+    pages = []  # por página: caixas das imagens, linhas de texto e área
     for n, page in enumerate(doc, 1):
         boxes: list[tuple[Rect, Image.Image, bytes | None]] = []
         for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=8):
@@ -91,15 +99,42 @@ def _embedded(doc) -> list[PdfImage]:
                 continue
             boxes.append(((left, bottom, right, top), pil, original if original[:3] == b"\xff\xd8\xff" else None))
         boxes = _reading_order(boxes)
-        page_area = page.get_width() * page.get_height()
-        captions = _captions(_lines(page), [b[0] for b in boxes])
+        pages.append((n, boxes, _lines(page), page.get_width() * page.get_height()))
+
+    titles = _section_titles(pages, is_section)
+    items: list[tuple[PdfImage, str, bool]] = []  # imagem, impressão digital, se tem tamanho de logotipo ou de fundo
+    section = ""
+    for n, boxes, lines, page_area in pages:
+        here = titles.get(n, [])
+        captions = _captions([x for x in lines if x not in here], [b[0] for b in boxes])
         for (box, pil, jpeg), caption in zip(boxes, captions, strict=True):
             digest = hashlib.sha1(pil.convert("RGB").tobytes()).hexdigest()
             width, height = box[2] - box[0], box[3] - box[1]
             decorative = height <= LOGO_MAX_PT or width * height >= BACKGROUND_SHARE * page_area
-            items.append((PdfImage(_encode(pil), n, caption, raw_jpeg=jpeg), digest, decorative))
-    pages = Counter(d for d, _ in {(d, i.page) for i, d, _ in items})
-    return [i for i, d, decorative in items if not (decorative and pages[d] > 1)]
+            section = next((t for r, t in reversed(here) if r[1] >= (box[1] + box[3]) / 2), section)
+            items.append((PdfImage(_encode(pil), n, caption, section, raw_jpeg=jpeg), digest, decorative))
+        section = here[-1][1] if here else section
+    repeated = Counter(d for d, _ in {(d, i.page) for i, d, _ in items})
+    return [i for i, d, decorative in items if not (decorative and repeated[d] > 1)]
+
+
+def _section_titles(pages: list, is_section: Callable[[str], bool]) -> dict[int, list[tuple[Rect, str]]]:
+    """Títulos de seção por página, de cima para baixo; vazio quando as linhas achadas são legenda, e não título.
+
+    "Antes" escrito junto de uma foto também parece título. Só vale como seção quando vem antes da primeira foto, sozinho
+    na sua altura da página, e quando há menos títulos do que fotos (algum deles cobre mais de uma).
+    """
+    titles = {n: sorted((x for x in lines if is_section(x[1])), key=lambda x: -x[0][3]) for n, _, lines, _ in pages}
+    titles = {n: t for n, t in titles.items() if t}
+    photos = [(n, b[0]) for n, boxes, _, _ in pages for b in boxes if b[0][3] - b[0][1] > LOGO_MAX_PT]
+    if not titles or not photos:
+        return {}
+    first, (rect, _) = next((n, t[0]) for n, t in titles.items())
+    if (first, -rect[1]) > (photos[0][0], -photos[0][1][3]):
+        return {}
+    if any(a[0][1] < b[0][3] for t in titles.values() for a, b in zip(t, t[1:], strict=False)):
+        return {}
+    return titles if sum(map(len, titles.values())) < len(photos) else {}
 
 
 def _encode(pil: Image.Image) -> bytes:
@@ -145,9 +180,7 @@ def _captions(lines: list[tuple[Rect, str]], boxes: list[Rect]) -> list[str]:
         gaps = [(g, k) for k, box in enumerate(boxes) if (g := _gap(rect, box)) is not None]
         if gaps:
             mine[min(gaps)[1]].append((rect, text))
-    return [
-        " ".join(t for _, t in sorted(m, key=lambda x: (-round(x[0][3]), x[0][0])))[:CAPTION_MAX_CHARS].strip() for m in mine
-    ]
+    return [" ".join(t for _, t in sorted(m, key=lambda x: (-round(x[0][3]), x[0][0])))[:CAPTION_MAX_CHARS].strip() for m in mine]
 
 
 def _gap(line: Rect, box: Rect) -> float | None:

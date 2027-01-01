@@ -13,6 +13,7 @@ from llm_gateway import ImagePart, Provider, ProviderResponse, Request, TextPart
 
 from . import llm_schemas as s
 from .alignment import difference, homography
+from .ingest import moment_hint, split_by_moment, subject_of
 
 
 class SimulatedProvider(Provider):
@@ -20,10 +21,12 @@ class SimulatedProvider(Provider):
 
     def generate(self, req: Request, output):
         images = [p.data for p in req.parts if isinstance(p, ImagePart)]
-        if output is s.PairOut:
+        if output is s.SequenceOut:
+            obj = _sequence(images)
+        elif output is s.PairOut:
             obj = _pair(*images)
         elif output is s.PairingOut:
-            obj = _pairing(len(images))
+            obj = _pairing([p.text for p in req.parts if isinstance(p, TextPart)][: len(images)])
         else:
             obj = _synthesis(" ".join(p.text for p in req.parts if isinstance(p, TextPart)))
         return ProviderResponse(obj=obj, usage=Usage(), resolved_model="simulado")
@@ -89,27 +92,81 @@ def _pair(before: bytes, after: bytes) -> s.PairOut:
         limitations=["Modo simulado: nenhum modelo analisou as imagens."],
         change_level=level,
         summary=text,
+        service_reason="Resposta simulada: nenhum modelo avaliou o serviço.",
+        service="undetermined",
+        pending=[],
         prompt_answer=text + " Para uma resposta ao seu pedido, use o modo API.",
+        answer_points=[f"Resposta simulada: tópico sobre a região {i}." for i in range(1, min(n, 3) + 1)],
     )
 
 
-def _pairing(n: int) -> s.PairingOut:
-    pairs = [
-        s.PairingItem(
-            before_image=i, after_image=i + 1, subject=f"Imagens {i} e {i + 1}", reason="Resposta simulada: pares em sequência.",
-            basis="sequence", confidence="low",
+def _sequence(images: list[bytes]) -> s.SequenceOut:
+    """O par do antes com o depois, com cada região projetada nas fotos do durante."""
+    base = _pair(images[0], images[-1])
+    middle = [(k, _to_frame(images[0], images[k - 1])) for k in range(2, len(images))]
+    changes = [
+        s.SequenceChangeOut(
+            **c.model_dump(),
+            during=[s.DuringOut(image=k, state=f"aparência na foto {k}", box=project(c.before_box)) for k, project in middle],
+            first_image=2,
         )
-        for i in range(1, n, 2)
-    ]  # fmt: skip
-    rest = [s.UnpairedItem(image=n, reason="Resposta simulada: sobrou sem par.")] if n % 2 else []
-    return s.PairingOut(pairs=pairs, unpaired=rest)
+        for c in base.changes
+    ]
+    return s.SequenceOut(
+        **base.model_dump(exclude={"changes"}),
+        changes=changes,
+        during_descriptions=[
+            s.DuringDescriptionOut(image=k, description="Resposta simulada: descrição da foto.") for k, _ in middle
+        ],
+        steps=[
+            s.StepOut(from_image=k, to_image=k + 1, summary="Resposta simulada: um modelo contaria aqui o que foi feito.")
+            for k in range(1, len(images))
+        ],
+    )
+
+
+def _to_frame(first: bytes, other: bytes):
+    """Função que leva uma caixa da primeira foto à outra."""
+    a, b = (cv2.imdecode(np.frombuffer(x, np.uint8), cv2.IMREAD_COLOR) for x in (first, other))
+    (h, w), (hb, wb) = a.shape[:2], b.shape[:2]
+    m = homography(b, a)
+    if m is None:
+        m = np.diag([wb / w, hb / h, 1.0])
+
+    def project(box: s.BoxPx) -> s.BoxPx:
+        corners = np.float32([[box.x1, box.y1], [box.x2, box.y1], [box.x2, box.y2], [box.x1, box.y2]])
+        x, y = cv2.perspectiveTransform(corners[None], m)[0].T
+        x, y = np.clip(x, 0, wb), np.clip(y, 0, hb)
+        return s.BoxPx(x1=round(x.min()), y1=round(y.min()), x2=round(x.max()), y2=round(y.max()))
+
+    return project
+
+
+def _pairing(labels: list[str]) -> s.PairingOut:
+    """Pela legenda, quando ela conta a história inteira; senão, de duas em duas."""
+    n = len(labels)
+    quoted = [dict(re.findall(r'^(Seção|Texto)[^:\n]*: "(.*)"$', x, re.M)) for x in labels]
+    hints = [moment_hint(q.get("Seção", "")) or moment_hint(x) for q, x in zip(quoted, labels, strict=True)]
+    groups = split_by_moment(hints, [subject_of(q.get("Texto", "")) for q in quoted])
+    groups = groups or [[i, i + 1] for i in range(0, n - 1, 2)]
+    used = {i for g in groups for i in g}
+    return s.PairingOut(
+        groups=[
+            s.GroupItem(
+                images=[i + 1 for i in g], subject=f"Imagens {g[0] + 1} a {g[-1] + 1}",
+                reason="Resposta simulada: pelas legendas ou em sequência.", basis="sequence", confidence="low",
+            )
+            for g in groups
+        ],
+        unpaired=[s.UnpairedItem(image=i + 1, reason="Resposta simulada: sobrou sozinha.") for i in range(n) if i not in used],
+    )  # fmt: skip
 
 
 def _synthesis(text: str) -> s.SynthesisOut:
-    numbers = sorted({int(x) for x in re.findall(r"^PAR (\d+)", text, re.M)})
+    numbers = sorted({int(x) for x in re.findall(r"^GRUPO (\d+)", text, re.M)})
     return s.SynthesisOut(
-        headline=f"Resposta simulada: {len(numbers)} pares comparados",
+        headline=f"Resposta simulada: {len(numbers)} grupos comparados",
         prompt_answer="Resposta simulada: use o modo API para uma conclusão sobre o conjunto.",
-        key_points=[s.KeyPointOut(text="Resposta simulada: ponto que reúne os pares.", pairs=numbers, relevance="medium")],
+        key_points=[s.KeyPointOut(text="Resposta simulada: ponto que reúne os grupos.", pairs=numbers, relevance="medium")],
         attention=["Modo simulado: nenhum modelo analisou as imagens."],
     )

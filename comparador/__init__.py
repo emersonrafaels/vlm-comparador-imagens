@@ -2,7 +2,7 @@
 
 - `ingest`: arquivos enviados → imagens (soltas ou de dentro de PDF).
 - `alignment`: encaixa o depois no antes e mede a diferença de pixels (sem modelo).
-- `analysis`: forma os pares, compara cada um e consolida a conclusão (com o modelo).
+- `analysis`: forma os grupos, compara cada um e consolida a conclusão (com o modelo).
 - `runs`: roda as análises em segundo plano; `store`: arquivos e SQLite; `api`: rotas e painel.
 
 As libs de `libs/` (llm_gateway, imaging, obslog) vêm do Atest.AI. Sem instalar, as linhas abaixo as põem no caminho.

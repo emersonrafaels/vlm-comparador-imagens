@@ -50,6 +50,10 @@ from ..ratelimit import RateGate, is_rate_limit, rate_limit_delay
 BACKENDS = ("azure_openai", "bedrock", "vertex")
 JSON_MODES = ("json_schema", "json_object", "prompt")
 PDF_MODES = ("file", "text")
+# Só os modelos de raciocínio da OpenAI recebem `reasoning_effort`. Para o Claude, o LiteLLM da IARA o traduz para
+# thinking.type=enabled, que o Bedrock recusa com 400 do Opus 4.7 e do Sonnet 5 em diante; os GPT-4 também recusam.
+# Sem o parâmetro, cada modelo usa o próprio padrão.
+_EFFORT_MODELS = re.compile(r"(gpt-[5-9]|o[1-9])")
 _TRANSIENT_NAMES = (
     "RateLimit",
     "Timeout",
@@ -700,7 +704,7 @@ class IaraProvider(Provider):
             }
         elif json_mode == "json_object":
             kwargs["response_format"] = {"type": "json_object"}
-        if req.effort in ("low", "medium", "high"):
+        if req.effort in ("low", "medium", "high") and _EFFORT_MODELS.match(model):
             kwargs["reasoning_effort"] = req.effort
         if self.enable_polling:
             kwargs["enable_polling"] = True

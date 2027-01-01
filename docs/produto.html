@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>O produto | Comparador de Imagens</title>
+<meta name="description" content="Para que serve o Comparador de Imagens, o que ele aceita e o que não faz.">
+<link rel="icon" href="assets/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/estilo.css">
+<script src="assets/busca.js" defer></script>
+<script src="assets/docs.js" defer></script>
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="topo">
+<a class="marca" href="index.html"><img src="assets/icone.svg" alt="" width="34" height="34"><div>Comparador de Imagens<span>Documentação</span></div></a>
+<button class="abrir-busca" type="button" aria-label="Buscar na documentação" hidden><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5"/><path d="m11.5 11.5 4.5 4.5"/></svg><span>Buscar</span><kbd>/</kbd></button>
+<button class="abrir-menu" type="button" aria-label="Abrir as páginas" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
+</header>
+<div class="quadro">
+<nav class="paginas" aria-label="Páginas">
+<ul>
+<li><a href="index.html">Início</a></li>
+<li><a href="produto.html" aria-current="page">O produto</a></li>
+<li><a href="como-a-comparacao-funciona.html">Como a comparação funciona</a></li>
+<li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
+<li><a href="como-ler-o-resultado.html">Como ler o resultado</a></li>
+<li><a href="lote-e-base-em-excel.html">Lote e base em Excel</a></li>
+<li><a href="configuracao-e-operacao.html">Configuração e operação</a></li>
+</ul>
+</nav>
+<aside class="nesta" aria-label="Nesta página" hidden></aside>
+<main class="texto" id="conteudo">
+<h1>O produto</h1>
+<h2 id="o-problema">O problema</h2>
+<p>Quem confere relatórios de serviço (pintura, reforma, limpeza, reparo de equipamentos) abre um PDF com dezenas de fotos e procura, uma a uma, o que mudou entre o antes e o depois. O trabalho é repetitivo, e detalhes pequenos passam.</p>
+<p>O Comparador faz a primeira leitura: organiza as fotos por local, aponta cada mudança com o lugar exato e diz se o serviço parece concluído. A pessoa começa pelo que precisa de atenção.</p>
+<h2 id="para-que-serve">Para que serve</h2>
+<p>O pedido é um texto livre. O painel traz sete prontos, que podem ser ajustados:</p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Pedido pronto</th>
+<th scope="col">Responde</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>O que mudou</td>
+<td>Todas as mudanças, da mais importante para a menos importante</td>
+</tr>
+<tr>
+<td>Serviço executado</td>
+<td>Se foi feito, se resolveu o problema e o que falta</td>
+</tr>
+<tr>
+<td>Danos e avarias</td>
+<td>O que apareceu de dano novo, separado do que já existia</td>
+</tr>
+<tr>
+<td>Avanço de obra</td>
+<td>O que está concluído, em andamento e sem começar</td>
+</tr>
+<tr>
+<td>Etapa a etapa</td>
+<td>O que foi feito em cada etapa e se alguma não aparece</td>
+</tr>
+<tr>
+<td>Itens e quantidades</td>
+<td>O que foi acrescentado, retirado ou trocado de lugar</td>
+</tr>
+<tr>
+<td>Documento ou tela</td>
+<td>Diferenças de texto, número, campo ou layout entre duas versões</td>
+</tr>
+</tbody></table>
+</div>
+<p>Quanto mais específico o pedido, mais direta a resposta. &quot;A lateral do equipamento foi pintada por inteiro?&quot; funciona melhor do que &quot;está tudo certo?&quot;.</p>
+<h2 id="o-que-ele-aceita">O que ele aceita</h2>
+<ul>
+<li><strong>Fotos soltas</strong> em JPG, PNG, WebP ou TIFF: de 2 a 6 do mesmo lugar, ou de vários lugares juntos.</li>
+<li><strong>PDF com fotos.</strong> A ordem, as legendas e os títulos de seção (&quot;Antes&quot;, &quot;Durante a pintura&quot;, &quot;Pós-pintura&quot;) são aproveitados.</li>
+<li><strong>PDF sem fotos embutidas</strong>, como uma planta ou uma tela exportada: cada página vira uma imagem.</li>
+<li><strong>Vários PDFs e pastas de fotos de uma vez</strong>, no <a href="lote-e-base-em-excel.html">lote</a>.</li>
+</ul>
+<p>Limites padrão: 40 imagens por comparação, 20 grupos por análise, 6 fotos por grupo, 50 MB por arquivo e 100 páginas por PDF.</p>
+<h2 id="como-usar">Como usar</h2>
+<ol>
+<li><strong>Envie</strong> as fotos ou o PDF em <em>Nova comparação</em>.</li>
+<li><strong>Escolha o pedido</strong> e analise. Se preferir, confira antes como as fotos foram lidas.</li>
+<li><strong>Leia a conclusão</strong> e abra cada grupo para ver as fotos e as mudanças.</li>
+<li><strong>Corrija se preciso.</strong> <em>Analisar de novo</em> permite mudar o pedido, o modelo ou os grupos sem reenviar arquivos. A análise anterior continua no histórico.</li>
+<li><strong>Exporte</strong> em PDF, HTML ou JSON.</li>
+</ol>
+<figure>
+<button class="foto" type="button" aria-label="Ampliar: Aba Resultado com a conclusão do conjunto, os pontos principais e os grupos"><img src="imagens/resultado.jpg" alt="Aba Resultado com a conclusão do conjunto, os pontos principais e os grupos" width="1424" height="1256" loading="lazy"></button>
+<figcaption>Aba Resultado: a conclusão responde ao pedido, e cada ponto indica os grupos em que aparece.</figcaption>
+</figure>
+<h2 id="as-telas">As telas</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Tela</th>
+<th scope="col">O que tem</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Análise → Imagens e pedido</strong></td>
+<td>O que foi pedido, os grupos formados e as fotos na ordem do documento. Só leitura</td>
+</tr>
+<tr>
+<td><strong>Análise → Resultado</strong></td>
+<td>A conclusão, o comparador visual e as mudanças de cada grupo</td>
+</tr>
+<tr>
+<td><strong>Análise → Chamadas ao modelo</strong></td>
+<td>Registro técnico: tarefa, modelo, tempo, tokens, custo e a resposta bruta</td>
+</tr>
+<tr>
+<td><strong>Lote</strong></td>
+<td>Vários relatórios com o mesmo pedido e a base em Excel</td>
+</tr>
+<tr>
+<td><strong>Operação</strong></td>
+<td>Volume, custo e tempo do que está gravado na instalação</td>
+</tr>
+</tbody></table>
+</div>
+<p>Cada parte das telas recolhe e expande pelo título. O menu <em>Ajuda</em> tem um tour e o glossário.</p>
+<h2 id="o-que-ele-nao-faz">O que ele não faz</h2>
+<ul>
+<li><strong>Não prova que um serviço foi bem feito.</strong> Ele vê a superfície na foto. Não sabe se a ferrugem foi tratada antes da pintura nem se o equipamento funciona.</li>
+<li><strong>Não vê o que está fora do quadro</strong>, escuro, borrado ou pequeno demais. Nesses casos deve dizer que não dá para afirmar.</li>
+<li><strong>Não identifica pessoas.</strong></li>
+<li><strong>Não verifica se a foto é autêntica</strong> nem se foi reaproveitada de outro atendimento.</li>
+<li><strong>Não garante respostas idênticas.</strong> Analisar de novo as mesmas fotos pode mudar palavras, a ordem ou uma mudança menor.</li>
+</ul>
+<nav class="seguir" aria-label="Continuar a leitura">
+<a class="proxima" href="como-a-comparacao-funciona.html"><span>Próxima página</span>Como a comparação funciona</a>
+</nav>
+</main>
+</div>
+</body>
+</html>

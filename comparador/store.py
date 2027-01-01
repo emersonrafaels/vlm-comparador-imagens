@@ -11,7 +11,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from .models import Comparison, ComparisonDetail, ComparisonSummary, Run, RunSummary
+from .ingest import caption_groups
+from .models import Batch, Comparison, ComparisonDetail, ComparisonSummary, Run, RunSummary
 
 LEVELS = ["none", "minor", "moderate", "major"]
 
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, comparison_id TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL, doc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_by_comparison ON runs (comparison_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, doc TEXT NOT NULL);
 """
 
 
@@ -42,6 +44,7 @@ class Store:
     def __init__(self, folder: Path):
         self.folder = folder / "comparisons"
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.batches_folder = folder / "batches"
         self._file = folder / "comparador.db"
         self._lock = threading.Lock()  # uma escrita por vez
         with closing(self._connect()) as db, db:
@@ -74,19 +77,23 @@ class Store:
         c = self.comparison(comparison_id)
         if c is None:
             return None
-        return ComparisonDetail(**c.model_dump(), runs=[summarize(r) for r in self.runs(comparison_id)])
+        groups = [[c.images[k].id for k in g] for g in caption_groups(c.images)[0]]
+        return ComparisonDetail(**c.model_dump(), runs=[summarize(r) for r in self.runs(comparison_id)], caption_groups=groups)
 
     def summaries(self) -> list[ComparisonSummary]:
+        """As comparações avulsas; as de um lote aparecem no lote."""
         by_comparison: dict[str, list[Run]] = defaultdict(list)
         for run in self.runs():
             by_comparison[run.comparison_id].append(run)
         out = []
         for doc in self._docs("SELECT doc FROM comparisons ORDER BY created_at DESC"):
             c = Comparison.model_validate_json(doc)
+            if c.batch_id:
+                continue
             runs = by_comparison[c.id]
             first = runs[0].pairs[0].spec if runs and runs[0].pairs else None
             files = {i.id: i.file for i in c.images}
-            thumbs = [files[first.before], files[first.after]] if first else [i.file for i in c.images[:2]]
+            thumbs = [files[i] for i in first.images] if first else [i.file for i in c.images[:2]]
             out.append(
                 ComparisonSummary(
                     id=c.id,
@@ -106,6 +113,26 @@ class Store:
         self._write("DELETE FROM runs WHERE comparison_id = ?", comparison_id)
         self._write("DELETE FROM comparisons WHERE id = ?", comparison_id)
         shutil.rmtree(self.path(comparison_id), ignore_errors=True)
+
+    # ------------------------------------------------------------------ lotes
+    def save_batch(self, b: Batch) -> None:
+        self._write(
+            "INSERT INTO batches VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc",
+            b.id, b.created_at.isoformat(), b.model_dump_json(),
+        )  # fmt: skip
+
+    def batch(self, batch_id: str) -> Batch | None:
+        docs = self._docs("SELECT doc FROM batches WHERE id = ?", batch_id)
+        return Batch.model_validate_json(docs[0]) if docs else None
+
+    def batches(self) -> list[Batch]:
+        """Do mais novo para o mais antigo."""
+        return [Batch.model_validate_json(d) for d in self._docs("SELECT doc FROM batches ORDER BY created_at DESC")]
+
+    def delete_batch(self, batch_id: str) -> None:
+        """Apaga só o lote e os PDFs ainda não lidos; as comparações dele são apagadas por `delete`."""
+        self._write("DELETE FROM batches WHERE id = ?", batch_id)
+        shutil.rmtree(self.batches_folder / batch_id, ignore_errors=True)
 
     # ------------------------------------------------------------------ análises
     def save_run(self, run: Run) -> None:

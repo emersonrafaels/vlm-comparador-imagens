@@ -1,5 +1,6 @@
 """Ponta a ponta pela API, com o provedor simulado ou um provedor falso no lugar do modelo."""
 
+import io
 import threading
 import time
 
@@ -7,6 +8,8 @@ import pytest
 from conftest import jpeg, scene
 from fastapi.testclient import TestClient
 from llm_gateway import ImagePart, ProviderError, ProviderResponse, TextPart, Usage
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
 
 from comparador import llm_schemas as s
 from comparador.api import create_app
@@ -93,11 +96,11 @@ def test_many_images_are_paired_by_the_model_and_consolidated(with_fake):
     def pairing(_):
         item = {"subject": "Porta", "reason": "mesma porta", "basis": "visual", "confidence": "high"}
         return s.PairingOut(
-            pairs=[
-                s.PairingItem(before_image=4, after_image=1, **item),
-                s.PairingItem(before_image=4, after_image=1, **item),  # repetido
-                s.PairingItem(before_image=2, after_image=99, **item),  # imagem que não existe
-                s.PairingItem(before_image=2, after_image=3, **item),
+            groups=[
+                s.GroupItem(images=[4, 1], **item),
+                s.GroupItem(images=[4, 1], **item),  # repetido
+                s.GroupItem(images=[2, 99], **item),  # imagem que não existe
+                s.GroupItem(images=[2, 3], **item),
             ],
             unpaired=[],
         )
@@ -109,7 +112,7 @@ def test_many_images_are_paired_by_the_model_and_consolidated(with_fake):
     assert [u["image"] for u in run["unpaired"]] == ["img05"]
     assert run["synthesis"]["key_points"][0]["pairs"] == [1, 2]
     assert sorted(x["task"] for x in run["calls"]) == ["compare", "compare", "pairing", "synthesis"]
-    # 2 comparações no Opus (4/20 por milhão) + pares e síntese no Sonnet (2/10)
+    # 2 comparações no Opus (4/20 por milhão) + grupos e síntese no Sonnet (2/10)
     assert run["cost_usd"] == pytest.approx(2 * (0.004 + 0.004) + 2 * (0.002 + 0.002))
     pairing_request = next(r for r in fake.requests if r.task == "pairing")
     assert sum(isinstance(p, ImagePart) for p in pairing_request.parts) == 5
@@ -130,8 +133,77 @@ def test_manual_pairs_are_respected_and_validated(api):
     run = analyze(api, c["id"], pairing="manual", pairs=[{"before": "img03", "after": "img04"}])
     assert [p["spec"]["before"] for p in run["pairs"]] == ["img03"] and len(run["unpaired"]) == 2
     url = f"/api/comparisons/{c['id']}/runs"
-    for pairs in ([], [{"before": "img01", "after": "img01"}], [{"before": "img01", "after": "xx"}]):
+    for pairs in ([], [{"before": "img01", "after": "img01"}], [{"before": "img01", "after": "xx"}],
+                  [{"before": "img01", "during": ["img01"], "after": "img02"}],
+                  [{"before": "img01", "during": ["img02"] * 9, "after": "img03"}]):  # fmt: skip
         assert api.post(url, json={"prompt": "o que mudou", "pairing": "manual", "pairs": pairs}).status_code == 409
+
+
+def test_group_with_during_photos_goes_in_one_request_and_keeps_the_steps(with_fake):
+    api, fake = with_fake()
+    shots = [scene(1), scene(1, (400, 300, 460, 400)), scene(1, (400, 300, 490, 400)), scene(1, BOX)]
+    files = [("files", (f"{n}.jpg", jpeg(x), "image/jpeg")) for n, x in enumerate(shots)]
+    c = api.post("/api/comparisons", files=files).json()
+    group = {"before": "img01", "during": ["img02", "img03"], "after": "img04"}
+    run = analyze(api, c["id"], pairing="manual", pairs=[group])
+    (pair,) = run["pairs"]
+    assert pair["status"] == "done" and run["unpaired"] == [] and run["synthesis"] is None
+    (request,) = fake.requests
+    assert sum(isinstance(p, ImagePart) for p in request.parts) == 4
+    labels = [p.text.split(" (")[0] for p in request.parts if isinstance(p, TextPart)][:4]
+    assert labels == ["Imagem 1, ANTES", "Imagem 2, DURANTE 1", "Imagem 3, DURANTE 2", "Imagem 4, DEPOIS"]
+    assert "TRÊS OU MAIS" in request.system
+    a = pair["analysis"]
+    assert len(a["steps"]) == 3 and len(a["during_descriptions"]) == 2 and len(a["changes"][0]["during"]) == 2
+    box = a["changes"][0]["during"][0]["box"]
+    assert box["x"] < 0.48 < box["x"] + box["w"]  # a região projetada na foto do durante
+    assert pair["diff"]["after_file"] and len(pair["step_diffs"]) == 3 and all(d["aligned"] for d in pair["step_diffs"])
+    assert len(api.get("/api/comparisons").json()[0]["thumbs"]) == 4
+
+
+def test_groups_of_different_sizes_from_the_model_respect_the_limit(with_fake, cfg):
+    cfg.pipeline.max_group_images = 3
+
+    def pairing(_):
+        item = {"subject": "ATM", "reason": "mesma máquina", "basis": "caption", "confidence": "high"}
+        return s.PairingOut(groups=[s.GroupItem(images=[1, 2, 3, 4], **item), s.GroupItem(images=[5, 6], **item)], unpaired=[])
+
+    api, _ = with_fake(pairing=pairing)
+    c = api.post("/api/comparisons", files=photos(6)).json()
+    run = analyze(api, c["id"])
+    first, second = (p["spec"] for p in run["pairs"])
+    assert (first["before"], first["during"], first["after"]) == ("img01", ["img02"], "img04") and second["during"] == []
+    assert [u["image"] for u in run["unpaired"]] == ["img03"] and "limite" in run["unpaired"][0]["reason"]
+    assert run["synthesis"]["key_points"][0]["pairs"] == [1, 2]
+
+
+def test_captions_that_say_place_and_moment_skip_the_model(with_fake):
+    """Relatório por seções: todos os antes, todos os durantes, todos os depois."""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(595, 842))
+    for k, title in enumerate(("Antes", "Durante a pintura", "Pós-pintura")):
+        c.drawString(50, 790, title)
+        for j, place in enumerate(("Hall", "Frontal")):
+            c.drawString(50, 740 - j * 300, f"Foto {k * 2 + j + 1} - {place}")
+            c.drawImage(ImageReader(io.BytesIO(jpeg(scene(j + 1, BOX if k else None)))), 50, 530 - j * 300, 260, 195)
+        c.showPage()
+    c.save()
+    api, fake = with_fake()
+    c = api.post("/api/comparisons", files=[("files", ("r.pdf", buf.getvalue(), "application/pdf"))]).json()
+    assert c["caption_groups"] == [["img01", "img03", "img05"], ["img02", "img04", "img06"]]
+    run = analyze(api, c["id"])
+    assert [(p["spec"]["subject"], p["spec"]["during"]) for p in run["pairs"]] == [("Hall", ["img03"]), ("Frontal", ["img04"])]
+    assert sorted(r.task for r in fake.requests) == ["compare", "compare", "synthesis"]
+    text = next(p.text for p in fake.requests[0].parts if isinstance(p, TextPart) and "DURANTE" in p.text)
+    assert 'Seção do PDF: "Durante a pintura"' in text
+
+
+def test_sequence_with_a_group_size(api, cfg):
+    c = api.post("/api/comparisons", files=photos(6)).json()
+    run = analyze(api, c["id"], pairing="sequence", group_size=3)
+    assert [p["spec"]["during"] for p in run["pairs"]] == [["img02"], ["img05"]] and run["group_size"] == 3
+    body = {"prompt": "o que mudou", "pairing": "sequence", "group_size": cfg.pipeline.max_group_images + 1}
+    assert api.post(f"/api/comparisons/{c['id']}/runs", json=body).status_code == 409
 
 
 def test_one_failed_pair_does_not_stop_the_others(with_fake):
@@ -226,7 +298,7 @@ def test_stopping_in_the_middle_of_a_run(with_fake, cfg, action):
                 t.join(10)
         assert api.get(f"/api/runs/{run['id']}").status_code == 404  # não volta ao banco
         assert list(Store(cfg.data_dir).folder.iterdir()) == []
-    assert len(calls) == 1  # o segundo par nem chega ao modelo
+    assert len(calls) == 1  # o segundo grupo nem chega ao modelo
 
 
 def test_run_interrupted_by_a_restart_is_closed(api, cfg):
@@ -241,3 +313,10 @@ def test_run_interrupted_by_a_restart_is_closed(api, cfg):
 def test_api_key_never_reaches_the_panel(cfg, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-segredo")
     assert "sk-segredo" not in TestClient(create_app(cfg)).get("/api/config").text
+
+
+def test_panel_is_told_when_the_code_changed_after_the_start(cfg, monkeypatch):
+    api = TestClient(create_app(cfg))
+    assert api.get("/api/config").json()["outdated"] is False
+    monkeypatch.setattr("comparador.api.code_time", lambda: time.time() + 60)
+    assert api.get("/api/config").json()["outdated"] is True

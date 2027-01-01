@@ -15,12 +15,20 @@ from .settings import Pipeline
 
 VIEW_MAX_SIDE = 3000  # o que fica guardado para a tela; o tamanho enviado ao modelo é calculado em `vision`
 
-# legenda ou nome de arquivo que diz o momento da foto
+# legenda ou nome de arquivo que diz o momento da foto. "Pré" e "pós" só contam sozinhos ou antes de um serviço:
+# "laje pré-moldada" e "viga pós-tensionada" não falam de momento
+_JOB = r"(obra|servi[çc]o|pintura|reforma|interven|manuten|limpeza|reciclagem|troca|reparo|instala)"
+_WORK = rf"(?=\W*($|[:–—]|-\s|(d?[aeo]s? )?{_JOB}))"
 _BEFORE = re.compile(
-    r"(?<![a-zà-ÿ])(antes|before|estado (inicial|anterior)|situa[çc][ãa]o (encontrada|inicial|anterior))(?![a-zà-ÿ])", re.I
+    r"(?<![a-zà-ÿ])(antes|before|estado (inicial|anterior)|situa[çc][ãa]o (encontrada|inicial|anterior)|"
+    rf"pr[ée]{_WORK})(?![a-zà-ÿ])",
+    re.I,
 )
+_DURING = re.compile(r"(?<![a-zà-ÿ])(durante|during|em (andamento|execu[çc][ãa]o)|in progress)(?![a-zà-ÿ])", re.I)
 _AFTER = re.compile(
-    r"(?<![a-zà-ÿ])(depois|after|estado final|situa[çc][ãa]o (final|atual)|servi[çc]o conclu[íi]do)(?![a-zà-ÿ])", re.I
+    r"(?<![a-zà-ÿ])(depois|after|estado final|situa[çc][ãa]o (final|atual)|servi[çc]o conclu[íi]do|"
+    rf"a?p[óo]s{_WORK})(?![a-zà-ÿ])",
+    re.I,
 )
 
 
@@ -28,10 +36,112 @@ class IngestError(ValueError):
     """Arquivo recusado; a mensagem vai para a tela."""
 
 
+# "Registro antes, durante e depois", no título do relatório, fala do conjunto e não da foto
+_WHOLE_STORY = re.compile(r"(?<![a-zà-ÿ])antes\W+(durante\W+)?((e|ou|x|×)\W+)?(depois|a?p[óo]s)(?![a-zà-ÿ])", re.I)
+
+
 def moment_hint(text: str) -> Moment | None:
-    """ "before" ou "after" quando o texto cita só um dos momentos."""
-    before, after = bool(_BEFORE.search(text)), bool(_AFTER.search(text))
-    return None if before == after else ("before" if before else "after")
+    """O momento da foto, quando o texto cita só um deles (sem contar menções ao conjunto)."""
+    text = _WHOLE_STORY.sub(" ", text)
+    found: list[Moment] = [m for m, r in (("before", _BEFORE), ("during", _DURING), ("after", _AFTER)) if r.search(text)]
+    return found[0] if len(found) == 1 else None
+
+
+# linha curta que abre uma parte do relatório: "ANTES", "2. Durante a pintura", "Fotos pós-pintura"
+_SECTION = re.compile(r"^[\W\d]*((fotos?|imagens|registros?|etapa|fase)( fotogr[áa]ficos?)?[\W\d]*(d[eoa]s? )?)?", re.I)
+
+
+def is_section(line: str) -> bool:
+    """Se a linha tem jeito de título de seção: curta, sem ponto final e começando pelo momento."""
+    rest = line[_SECTION.match(line).end() :]
+    return len(line) <= 60 and not line.endswith(".") and any(r.match(rest) for r in (_BEFORE, _DURING, _AFTER))
+
+
+_LABEL = re.compile(r"(?<![a-zà-ÿ])(foto|imagem|figura|fig\.?|registro)s?\s*(n[º°o.]+\s*)?\d+\W*", re.I)
+_JOB_NAME = re.compile(rf"^\W*(d?[aeo]s? )?{_JOB}[a-zà-ÿ]*", re.I)
+
+
+def subject_of(caption: str) -> str:
+    """O que a legenda diz que a foto mostra, sem o número e sem o momento: "Foto 3 - Hall (antes)" → "Hall"."""
+    text = _WHOLE_STORY.sub(" ", caption)
+    labels = [m for m in _LABEL.finditer(text) if text[m.end() :].strip()]
+    if labels:  # o que vem antes do último "Foto 3" é título ou cabeçalho
+        text = text[labels[-1].end() :]
+    for r in (_BEFORE, _DURING, _AFTER):
+        if m := r.search(text):
+            text = f"{text[: m.start()]} {_JOB_NAME.sub('', text[m.end() :])}"  # "Hall após a pintura" → "Hall"
+    return re.sub(r"\s+", " ", re.sub(r"\(\W*\)", " ", text)).strip(" -–—:;,.()")
+
+
+def split_by_moment(hints: list[Moment | None], subjects: list[str] | None = None) -> list[list[int]] | None:
+    """Índices agrupados quando os momentos contam a história inteira na ordem: antes, durante(s), depois, antes...
+
+    Vale foto a foto (antes, durante, depois de um local e só então o próximo) e por seção (todos os antes, todos os
+    durantes, todos os depois). Por seção, juntam-se as fotos de mesma legenda; as que sobram, pela posição na seção,
+    se as seções têm o mesmo tamanho. Uma foto sem correspondente fica fora dos grupos.
+
+    None se falta algum momento ou se a ordem não fecha (ex.: um depois seguido de durante); aí a decisão é de outro
+    critério.
+    """
+    names = [s.casefold() for s in subjects or [""] * len(hints)]
+    cycles: list[dict[Moment, list[int]]] = []
+    for i, h in enumerate(hints):
+        if h is None:
+            return None
+        if h == "before" and (not cycles or len(cycles[-1]) > 1):
+            cycles.append({})
+        if not cycles or (h == "during" and "after" in cycles[-1]):
+            return None
+        cycles[-1].setdefault(h, []).append(i)
+    groups: list[list[int]] = []
+    for c in cycles:
+        if "after" not in c:
+            return None
+        found = _match_sections(c, names)
+        if not found:
+            return None
+        groups += found
+    return groups or None
+
+
+def _alike(a: str, b: str) -> bool:
+    """Mesmo assunto, ainda que um texto vizinho tenha colado antes ou depois: "lateral" e "lateral observações: ..."."""
+    short, long = sorted((a, b), key=len)
+    return bool(short) and (short == long or long.startswith(short + " ") or long.endswith(" " + short))
+
+
+def _match_sections(cycle: dict[Moment, list[int]], names: list[str]) -> list[list[int]]:
+    """Um grupo por foto do antes que tem um depois correspondente."""
+    before, during, after = cycle["before"], cycle.get("during", []), cycle["after"]
+    if len(before) == len(after) == 1:
+        return [[*before, *during, *after]]
+
+    def match(block: list[int], repeat: bool) -> dict[int, list[int]]:
+        out: dict[int, list[int]] = {}
+        placed: set[int] = set()
+        for equal in (str.__eq__, _alike):  # a legenda idêntica escolhe primeiro
+            free = [i for i in before if i not in out or (repeat and equal is str.__eq__)]
+            for j in block:
+                same = [i for i in free if j not in placed and names[j] and equal(names[i], names[j])]
+                if len(same) == 1 and (repeat or same[0] not in out):
+                    out.setdefault(same[0], []).append(j)
+                    placed.add(j)
+        if len(block) == len(before):
+            for i, j in zip(before, block, strict=True):
+                if i not in out and j not in placed:
+                    out[i] = [j]
+        return out
+
+    middle, last = match(during, True), match(after, False)
+    return [[i, *middle.get(i, []), *last[i]] for i in before if i in last]
+
+
+def caption_groups(images: list[ImageItem]) -> tuple[list[list[int]], bool]:
+    """Grupos que as legendas e as seções definem, e se elas bastam: toda foto agrupada com outras de mesma legenda."""
+    subjects = [subject_of(i.caption) for i in images]
+    groups = split_by_moment([i.hint for i in images], subjects) or []
+    same = all(all(_alike(subjects[g[0]].casefold(), subjects[k].casefold()) for k in g) for g in groups)
+    return groups, bool(groups) and same and sum(map(len, groups)) == len(images)
 
 
 def safe_name(name: str, used: set[str]) -> str:
@@ -43,6 +153,35 @@ def safe_name(name: str, used: set[str]) -> str:
         out, n = f"{stem}_{n}{suffix}", n + 1
     used.add(out.lower())
     return out
+
+
+def photo_order(name: str) -> tuple:
+    """Chave para pôr as fotos de uma pasta por lugar e, em cada um, do antes ao depois.
+
+    O nome diz o lugar antes do momento ("hall_antes_1") ou, se começa por ele, depois ("antes_hall"). Sem momento, vale a
+    ordem dos nomes, com 2 antes de 10.
+    """
+
+    def natural(text: str) -> list[tuple[int, int, str]]:
+        parts = re.split(r"(\d+)", text.casefold())
+        return [(0, int(p), "") if p.isdecimal() else (1, 0, p) for p in parts if p.strip(" -–—.,()")]
+
+    stem = re.sub(r"[\s_]+", " ", Path(name).stem)
+    moment = moment_hint(stem)
+    if moment is None:
+        return natural(stem), 0, []
+    found = {"before": _BEFORE, "during": _DURING, "after": _AFTER}[moment].search(stem)
+    head, tail = natural(stem[: found.start()]), natural(stem[found.end() :])
+    return head or tail, ("before", "during", "after").index(moment), tail
+
+
+def is_photo(data: bytes) -> bool:
+    """Se é uma imagem que dá para abrir."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            return img.width > 0
+    except Exception:  # noqa: BLE001 — cada formato falha de um jeito
+        return False
 
 
 def ingest(files: list[tuple[str, bytes]], folder: Path, limits: Pipeline) -> tuple[list[ImageItem], list[str]]:
@@ -89,7 +228,7 @@ def ingest(files: list[tuple[str, bytes]], folder: Path, limits: Pipeline) -> tu
         original.write_bytes(data)
         if data[:1024].lstrip().startswith(b"%PDF"):
             try:
-                found = read_pdf_images(original, limits.max_pdf_pages)
+                found = read_pdf_images(original, limits.max_pdf_pages, is_section=is_section)
             except PdfError as e:
                 raise IngestError(f"{name}: {e}.") from e
             pdfs.append(name)
@@ -99,7 +238,8 @@ def ingest(files: list[tuple[str, bytes]], folder: Path, limits: Pipeline) -> tu
                 label = f"página {item.page}" + ("" if item.full_page else f", imagem {k}")
                 add(
                     item.data, item.raw_jpeg, name=label, source="pdf_page" if item.full_page else "pdf_image",
-                    pdf=name, page=item.page, caption=item.caption, hint=moment_hint(item.caption),
+                    pdf=name, page=item.page, caption=item.caption, section=item.section,
+                    hint=moment_hint(item.section) or moment_hint(item.caption),
                 )  # fmt: skip
         else:
             try:

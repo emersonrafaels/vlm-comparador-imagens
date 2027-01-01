@@ -1,15 +1,16 @@
 import { AlertTriangle, Blend, ChevronsLeftRight, Columns2, Flame, Maximize2, Minimize2, Pause, Play, RefreshCcw, SquareDashed, SquareSplitHorizontal, Timer, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { fileUrl, type Box, type Change, type ImageItem, type PairResult } from "../api";
-import { KIND, METHOD, toBeforeFrame } from "../format";
+import { fileUrl, type Box, type Change, type ImageItem, type PairResult, type PixelDiff } from "../api";
+import { KIND, METHOD, boxAt, stageLabels, toBeforeFrame } from "../format";
+import { SectionToggle, useSection } from "./ui/Section";
 import { InfoTip, Tooltip } from "./ui/Tooltip";
 
 type Mode = "side" | "curtain" | "overlay" | "blink" | "heat";
 const MODES: { id: Mode; label: string; icon: LucideIcon; hint: string }[] = [
-  { id: "side", label: "Lado a lado", icon: Columns2, hint: "As duas imagens com zoom e movimento sincronizados" },
-  { id: "curtain", label: "Cortina", icon: SquareSplitHorizontal, hint: "Arraste a divisória para revelar o antes ou o depois" },
-  { id: "overlay", label: "Sobreposição", icon: Blend, hint: "O depois por cima do antes, com transparência ajustável" },
-  { id: "blink", label: "Alternar", icon: Timer, hint: "Troca entre antes e depois no mesmo lugar: o que mudou salta aos olhos" },
+  { id: "side", label: "Lado a lado", icon: Columns2, hint: "Todas as fotos do grupo, com zoom e movimento sincronizados" },
+  { id: "curtain", label: "Cortina", icon: SquareSplitHorizontal, hint: "Arraste a divisória para revelar uma foto ou a outra" },
+  { id: "overlay", label: "Sobreposição", icon: Blend, hint: "Uma foto por cima da outra, com transparência ajustável" },
+  { id: "blink", label: "Alternar", icon: Timer, hint: "Troca entre as duas fotos no mesmo lugar: o que mudou salta aos olhos" },
   { id: "heat", label: "Mapa de diferenças", icon: Flame, hint: "Pinta os pontos em que os pixels mudaram" },
 ];
 const MODE_KEY = "comparador.viewer.mode";
@@ -20,23 +21,36 @@ const loadMode = (): Mode => {
 const MAX_ZOOM = 8;
 const BLINK_MS = 900;
 
-/** Ponto da imagem (em frações) no centro da área visível e ampliação; o mesmo para as duas imagens. */
+/** Ponto da imagem (em frações) no centro da área visível e ampliação; o mesmo para todas as fotos. */
 interface View { z: number; cx: number; cy: number }
+interface Point { x: number; y: number }
 const HOME: View = { z: 1, cx: 0.5, cy: 0.5 };
 const clampCenter = (c: number, z: number) => Math.min(1 - 0.5 / z, Math.max(0.5 / z, c));
 const clampView = (v: View): View => {
   const z = Math.min(MAX_ZOOM, Math.max(1, v.z));
   return { z, cx: clampCenter(v.cx, z), cy: clampCenter(v.cy, z) };
 };
+/** Colunas que deixam as fotos maiores na área dada. Prefere uma linha só: outra disposição precisa ganhar por 25%. */
+function bestColumns(ratios: number[], w: number, h: number): number {
+  const n = ratios.length, ratio = ratios.reduce((a, b) => a + b, 0) / n;
+  const width = (cols: number) => Math.min(w / cols, (h / Math.ceil(n / cols)) * ratio);
+  let best = n;
+  for (let cols = n - 1; cols > 0; cols--) if (width(cols) > width(best) * (best === n ? 1.25 : 1)) best = cols;
+  return best;
+}
+
 const center = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
+/** Duas fotos do grupo (posições) que os modos de sobreposição comparam. */
+interface Step { from: number; to: number; diff: PixelDiff | null }
 
 /** Marcação numerada sobre a imagem. */
 interface Mark { n: number; box: Box; color: string; title: string; dashed?: boolean }
 
 export interface ViewerProps {
   comparisonId: string;
-  before: ImageItem;
-  after: ImageItem;
+  /** fotos do grupo, do antes ao depois */
+  images: ImageItem[];
   pair: PairResult | null;
   /** mudança destacada (número) */
   selected: number | null;
@@ -45,41 +59,53 @@ export interface ViewerProps {
   zoomRequest: number;
 }
 
-/** Comparador visual de um par: cinco modos, zoom sincronizado, marcações das mudanças e tela cheia. */
-export function Viewer({ comparisonId, before, after, pair, selected, onSelect, zoomRequest }: ViewerProps) {
+/** Comparador visual de um grupo: todas as fotos lado a lado ou duas delas sobrepostas, com zoom sincronizado e marcações. */
+export function Viewer({ comparisonId, images, pair, selected, onSelect, zoomRequest }: ViewerProps) {
+  const section = useSection("fotos");
   const [mode, setModeState] = useState<Mode>(loadMode);
   const [view, setView] = useState<View>(HOME);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [offsets, setOffsets] = useState<Point[]>([]); // deslocamento de cada foto, para o mesmo item ficar no centro de todas
+  const [stepIndex, setStepIndex] = useState(0);
+  const [oneRow, setOneRow] = useState(false);
+  const [hidden, setHidden] = useState<number[]>([]);
   const [marksOn, setMarksOn] = useState(true);
   const [full, setFull] = useState(false);
   const [mix, setMix] = useState(0.5);
   const [heat, setHeat] = useState(0.9);
-  const [heatBase, setHeatBase] = useState<"before" | "after">("after");
+  const [heatOnFirst, setHeatOnFirst] = useState(false);
   const [playing, setPlaying] = useState(true);
-  const [showAfter, setShowAfter] = useState(false);
+  const [showSecond, setShowSecond] = useState(false);
 
-  const diff = pair?.diff ?? null;
+  const total = images.length, labels = stageLabels(total);
+  // do antes ao depois e, com três ou mais fotos, cada etapa
+  const steps = useMemo<Step[]>(() => [
+    { from: 0, to: total - 1, diff: pair?.diff ?? null },
+    ...(total > 2 ? Array.from({ length: total - 1 }, (_, i) => ({ from: i, to: i + 1, diff: pair?.step_diffs?.[i] ?? null })) : []),
+  ], [pair, total]);
+  const step = steps[stepIndex] ?? steps[0], { diff } = step;
+  const first = images[step.from], second = images[step.to], firstLabel = labels[step.from], secondLabel = labels[step.to];
   const changes = useMemo(() => pair?.analysis?.changes ?? [], [pair]);
   const available = (m: Mode) => m === "side" || (!!diff && (m !== "heat" || !!diff.heatmap_file));
   const active: Mode = available(mode) ? mode : "side";
   const setMode = (m: Mode) => {
     setModeState(m);
-    setOffset({ x: 0, y: 0 });
+    setOffsets([]);
     try { localStorage.setItem(MODE_KEY, m); } catch { /* armazenamento indisponível */ }
   };
 
-  // região de uma mudança no quadro do antes: a do antes ou, para o que só existe no depois, a do depois projetada
-  const inFrame = useCallback((c: Change) => c.before_box ?? toBeforeFrame(c.after_box, diff?.after_to_before ?? null), [diff]);
+  // região de uma mudança no quadro da primeira foto: a dela ou, para o que só existe na segunda, a da segunda projetada
+  const inFrame = useCallback((c: Change, s: Step) => boxAt(c, s.from, total) ?? toBeforeFrame(boxAt(c, s.to, total), s.diff?.after_to_before ?? null), [total]);
+  // numa etapa só entram as mudanças que já começaram
+  const started = useCallback((c: Change, s: Step) => !c.first_image || c.first_image <= s.to + 1, []);
   const mark = (c: Change, box: Box | null, dashed = false): Mark[] => (box ? [{ n: c.n, box, color: KIND[c.kind].color, title: c.title, dashed }] : []);
-  const beforeMarks = changes.flatMap((c) => mark(c, c.before_box));
-  const afterMarks = changes.flatMap((c) => mark(c, c.after_box));
-  const frameMarks = changes.flatMap((c) => [
-    ...mark(c, inFrame(c)),
-    ...(c.kind === "moved" && c.before_box ? mark(c, toBeforeFrame(c.after_box, diff?.after_to_before ?? null), true) : []),
+  const photoMarks = images.map((_, i) => changes.flatMap((c) => mark(c, boxAt(c, i, total))));
+  const frameMarks = changes.filter((c) => started(c, step)).flatMap((c) => [
+    ...mark(c, inFrame(c, step)),
+    ...(c.kind === "moved" && boxAt(c, step.from, total) ? mark(c, toBeforeFrame(boxAt(c, step.to, total), diff?.after_to_before ?? null), true) : []),
   ]);
-  const hasMarks = beforeMarks.length + afterMarks.length > 0;
+  const hasMarks = photoMarks.some((m) => m.length > 0);
 
-  const reset = useCallback(() => { setView(HOME); setOffset({ x: 0, y: 0 }); }, []);
+  const reset = useCallback(() => { setView(HOME); setOffsets([]); }, []);
   const zoomBy = useCallback((k: number) => setView((v) => clampView({ ...v, z: v.z * k })), []);
 
   // aproxima a mudança pedida na lista
@@ -89,19 +115,29 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
     handled.current = zoomRequest;
     const c = changes.find((x) => x.n === selected);
     if (!c) return;
-    const main = active === "side" ? c.before_box ?? c.after_box : inFrame(c);
-    if (!main) return;
-    const other = active === "side" ? c.after_box ?? main : main;
-    const z = Math.min(5, Math.max(1, 0.4 / Math.max(main.w, main.h, other.w, other.h)));
-    const a = center(main), b = center(other);
+    let boxes: Box[];
+    if (active === "side") {
+      // a foto sem a região usa a da foto mais próxima que tem
+      const own = images.map((_, i) => boxAt(c, i, total));
+      const near = (i: number) => own.map((b, k) => ({ b, d: Math.abs(k - i) })).filter((x) => x.b).sort((x, y) => x.d - y.d)[0]?.b;
+      boxes = images.flatMap((_, i) => near(i) ?? []);
+    } else {
+      // fora da etapa aberta: volta para o antes e depois
+      const here = started(c, step) ? inFrame(c, step) : null, whole = here ?? inFrame(c, steps[0]);
+      if (!here && whole) setStepIndex(0);
+      boxes = whole ? [whole] : [];
+    }
+    if (!boxes.length) return;
+    const z = Math.min(5, Math.max(1, 0.4 / Math.max(...boxes.flatMap((b) => [b.w, b.h]))));
+    const a = center(boxes[0]);
     setMarksOn(true);
     setView(clampView({ z, cx: a.x, cy: a.y }));
-    setOffset({ x: b.x - a.x, y: b.y - a.y });
-  }, [zoomRequest, changes, selected, active, inFrame]);
+    setOffsets(boxes.map((b) => ({ x: center(b).x - a.x, y: center(b).y - a.y })));
+  }, [zoomRequest, changes, selected, active, inFrame, started, step, steps, images, total]);
 
   useEffect(() => {
     if (active !== "blink" || !playing) return;
-    const t = window.setInterval(() => setShowAfter((v) => !v), BLINK_MS);
+    const t = window.setInterval(() => setShowSecond((v) => !v), BLINK_MS);
     return () => window.clearInterval(t);
   }, [active, playing]);
 
@@ -118,18 +154,34 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
     return () => window.removeEventListener("keydown", key);
   }, [full, zoomBy, reset]);
 
-  const src = { before: fileUrl(comparisonId, "images", before.file), after: fileUrl(comparisonId, "images", after.file) };
-  const frame = diff && { before: fileUrl(comparisonId, "pairs", diff.before_file), after: fileUrl(comparisonId, "pairs", diff.after_file), heat: diff.heatmap_file ? fileUrl(comparisonId, "pairs", diff.heatmap_file) : null };
+  // área das fotos lado a lado, para escolher as colunas
+  const area = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = area.current!;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const shown = images.map((_, i) => i).filter((i) => !hidden.includes(i));
+  const best = size.w ? bestColumns(shown.map((i) => images[i].width / images[i].height), size.w, size.h) : shown.length;
+  const columns = oneRow ? shown.length : best;
+
+  const frame = diff && { first: fileUrl(comparisonId, "pairs", diff.before_file), second: fileUrl(comparisonId, "pairs", diff.after_file), heat: diff.heatmap_file ? fileUrl(comparisonId, "pairs", diff.heatmap_file) : null };
   const pane = { view, setView, wheelZoom: full, selected, onSelect };
-  const frameRatio = diff ? diff.width / diff.height : before.width / before.height;
+  const frameRatio = diff ? diff.width / diff.height : first.width / first.height;
   const marks = marksOn ? frameMarks : [];
   const current = changes.find((c) => c.n === selected);
 
+  const option = (on: boolean) => `rounded-full border px-2.5 py-0.5 transition-colors ${on ? "border-blueprint/40 bg-blueprint-soft font-semibold text-blueprint" : "border-line bg-sheet text-muted hover:border-blueprint/50 hover:text-ink"}`;
   const tool = "flex items-center justify-center rounded-md border border-line bg-sheet p-1.5 text-muted transition-colors hover:border-blueprint/50 hover:text-blueprint disabled:pointer-events-none disabled:opacity-40";
   return (
     <section data-tour="viewer" aria-label="Comparador visual"
       className={full ? "fixed inset-0 z-50 flex flex-col bg-sheet" : "flex flex-col overflow-hidden rounded-xl border border-line bg-sheet"}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-3 py-2 text-sm">
+      <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-3 text-sm ${section.open || full ? "border-b border-line py-2" : "py-3"}`}>
+        {!full && <h3 className="flex pl-1 font-semibold"><SectionToggle section={section}>Fotos</SectionToggle></h3>}
+        {!section.open && !full && <span className="text-[13px] text-muted">{labels.join(" → ")}</span>}
+        {(section.open || full) && <>
         <div role="radiogroup" aria-label="Modo de comparação" className="flex flex-wrap rounded-lg bg-paper p-0.5">
           {MODES.map((m) => {
             const Icon = m.icon, off = !available(m.id);
@@ -144,12 +196,12 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
           })}
         </div>
 
-        {active === "overlay" && <Slider label="Antes" end="Depois" value={mix} onChange={setMix} name="Transparência do depois" />}
+        {active === "overlay" && <Slider label={firstLabel} end={secondLabel} value={mix} onChange={setMix} name={`Transparência: ${secondLabel}`} />}
         {active === "heat" && (
           <>
             <Slider label="Intensidade" value={heat} onChange={setHeat} name="Intensidade do mapa" />
-            <button type="button" onClick={() => setHeatBase((b) => (b === "after" ? "before" : "after"))} className="rounded-md border border-line px-2 py-1 text-[13px] hover:border-blueprint/50">
-              Fundo: <b>{heatBase === "after" ? "depois" : "antes"}</b>
+            <button type="button" onClick={() => setHeatOnFirst((v) => !v)} className="rounded-md border border-line px-2 py-1 text-[13px] hover:border-blueprint/50">
+              Fundo: <b>{(heatOnFirst ? firstLabel : secondLabel).toLowerCase()}</b>
             </button>
           </>
         )}
@@ -158,12 +210,12 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
             <button type="button" onClick={() => setPlaying((v) => !v)} className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[13px] hover:border-blueprint/50">
               {playing ? <Pause size={13} /> : <Play size={13} />}{playing ? "Pausar" : "Alternar sozinho"}
             </button>
-            {!playing && <button type="button" onClick={() => setShowAfter((v) => !v)} className="rounded-md border border-line px-2 py-1 text-[13px] hover:border-blueprint/50">Mostrar o {showAfter ? "antes" : "depois"}</button>}
+            {!playing && <button type="button" onClick={() => setShowSecond((v) => !v)} className="rounded-md border border-line px-2 py-1 text-[13px] hover:border-blueprint/50">Mostrar o {(showSecond ? firstLabel : secondLabel).toLowerCase()}</button>}
           </div>
         )}
 
         <div className="ml-auto flex items-center gap-1.5">
-          <Tooltip content={!hasMarks ? "Este par não tem mudanças localizadas na imagem" : marksOn ? "Esconder as marcações" : "Mostrar as marcações"}>
+          <Tooltip content={!hasMarks ? "Este grupo não tem mudanças localizadas na imagem" : marksOn ? "Esconder as marcações" : "Mostrar as marcações"}>
             <button type="button" aria-label="Marcações das mudanças" aria-pressed={marksOn && hasMarks} disabled={!hasMarks} onClick={() => setMarksOn((v) => !v)}
               className={`${tool} ${marksOn && hasMarks ? "!border-blueprint/40 !bg-blueprint-soft !text-blueprint" : ""}`}><SquareDashed size={16} /></button>
           </Tooltip>
@@ -176,7 +228,24 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
             <button type="button" aria-label={full ? "Sair da tela cheia" : "Tela cheia"} onClick={() => setFull((v) => !v)} className={tool}>{full ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
           </Tooltip>
         </div>
+        </>}
       </div>
+
+      <div {...section.body} hidden={!section.open && !full} className={`flex flex-col ${full ? "min-h-0 flex-1" : ""}`}>
+      {total > 2 && (
+        <div role="group" aria-label={active === "side" ? "Fotos à mostra" : "Fotos comparadas"} className="flex flex-wrap items-center gap-1.5 border-b border-line bg-paper/50 px-3 py-1.5 text-[13px]">
+          <span className="mr-1 text-muted">{active === "side" ? "Mostrar" : "Comparar"}</span>
+          {active === "side"
+            ? labels.map((l, i) => {
+              const on = !hidden.includes(i), last = on && shown.length <= 2;
+              return <button key={l} type="button" aria-pressed={on} disabled={last} title={last ? "Pelo menos duas fotos ficam à mostra" : undefined} onClick={() => setHidden(on ? [...hidden, i] : hidden.filter((k) => k !== i))} className={option(on)}>{l}</button>;
+            })
+            : steps.map((s, k) => <button key={k} type="button" aria-pressed={s === step} onClick={() => { setStepIndex(k); setOffsets([]); }} className={option(s === step)}>{labels[s.from]} → {labels[s.to]}</button>)}
+          {active === "side" && best < shown.length && (
+            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted"><input type="checkbox" checked={oneRow} onChange={(e) => setOneRow(e.target.checked)} className="size-3.5 accent-blueprint" />Todas em uma linha</label>
+          )}
+        </div>
+      )}
 
       {active !== "side" && diff && !diff.aligned && (
         <p className="flex items-start gap-2 border-b border-[#e9cf8f] bg-[#fdf6e4] px-4 py-2 text-[13px]">
@@ -186,25 +255,27 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
       )}
 
       <div className={`flex min-h-0 ${full ? "flex-1" : ""}`}>
-        <div className={`min-w-0 flex-1 ${full ? "h-full" : "h-[clamp(320px,56vh,620px)]"}`}>
+        <div ref={area} className={`min-w-0 flex-1 ${full ? "h-full" : "h-[clamp(320px,56vh,620px)]"}`}>
           {active === "side" ? (
-            <div className="grid h-full grid-cols-1 grid-rows-2 gap-px bg-line sm:grid-cols-2 sm:grid-rows-1">
-              <Pane {...pane} ratio={before.width / before.height} label="Antes" marks={marksOn ? beforeMarks : []}><Img src={src.before} alt={`Antes: ${before.name}`} /></Pane>
-              <Pane {...pane} ratio={after.width / after.height} label="Depois" marks={marksOn ? afterMarks : []} offset={offset}><Img src={src.after} alt={`Depois: ${after.name}`} /></Pane>
+            <div className="grid h-full gap-px bg-line" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: "minmax(0, 1fr)" }}>
+              {shown.map((i) => {
+                const img = images[i];
+                return <Pane key={`${i}-${img.id}`} {...pane} ratio={img.width / img.height} label={labels[i]} marks={marksOn ? photoMarks[i] : []} offset={offsets[i]}><Img src={fileUrl(comparisonId, "images", img.file)} alt={`${labels[i]}: ${img.name}`} /></Pane>;
+              })}
             </div>
           ) : active === "curtain" ? (
-            <Pane {...pane} ratio={frameRatio} label="Antes" endLabel="Depois" marks={marks} curtain={(clip) => <><Img src={frame!.before} alt={`Antes: ${before.name}`} /><Img src={frame!.after} alt={`Depois: ${after.name}`} style={{ clipPath: `inset(0 0 0 ${clip * 100}%)` }} /></>} />
+            <Pane {...pane} ratio={frameRatio} label={firstLabel} endLabel={secondLabel} marks={marks} curtain={(clip) => <><Img src={frame!.first} alt={`${firstLabel}: ${first.name}`} /><Img src={frame!.second} alt={`${secondLabel}: ${second.name}`} style={{ clipPath: `inset(0 0 0 ${clip * 100}%)` }} /></>} />
           ) : active === "overlay" ? (
-            <Pane {...pane} ratio={frameRatio} label={mix < 0.05 ? "Antes" : mix > 0.95 ? "Depois" : "Antes + depois"} marks={marks}>
-              <Img src={frame!.before} alt={`Antes: ${before.name}`} /><Img src={frame!.after} alt={`Depois: ${after.name}`} style={{ opacity: mix }} />
+            <Pane {...pane} ratio={frameRatio} label={mix < 0.05 ? firstLabel : mix > 0.95 ? secondLabel : `${firstLabel} + ${secondLabel}`} marks={marks}>
+              <Img src={frame!.first} alt={`${firstLabel}: ${first.name}`} /><Img src={frame!.second} alt={`${secondLabel}: ${second.name}`} style={{ opacity: mix }} />
             </Pane>
           ) : active === "blink" ? (
-            <Pane {...pane} ratio={frameRatio} label={showAfter ? "Depois" : "Antes"} marks={marks}>
-              <Img src={frame!.before} alt={`Antes: ${before.name}`} /><Img src={frame!.after} alt={`Depois: ${after.name}`} style={{ opacity: showAfter ? 1 : 0 }} />
+            <Pane {...pane} ratio={frameRatio} label={showSecond ? secondLabel : firstLabel} marks={marks}>
+              <Img src={frame!.first} alt={`${firstLabel}: ${first.name}`} /><Img src={frame!.second} alt={`${secondLabel}: ${second.name}`} style={{ opacity: showSecond ? 1 : 0 }} />
             </Pane>
           ) : (
-            <Pane {...pane} ratio={frameRatio} label={heatBase === "after" ? "Depois" : "Antes"} marks={marks}>
-              <Img src={heatBase === "after" ? frame!.after : frame!.before} alt={heatBase === "after" ? `Depois: ${after.name}` : `Antes: ${before.name}`} style={{ filter: "grayscale(.75) brightness(1.05)" }} />
+            <Pane {...pane} ratio={frameRatio} label={heatOnFirst ? firstLabel : secondLabel} marks={marks}>
+              <Img src={heatOnFirst ? frame!.first : frame!.second} alt={heatOnFirst ? `${firstLabel}: ${first.name}` : `${secondLabel}: ${second.name}`} style={{ filter: "grayscale(.75) brightness(1.05)" }} />
               <Img src={frame!.heat!} alt="Mapa de diferenças" style={{ opacity: heat }} />
             </Pane>
           )}
@@ -231,13 +302,14 @@ export function Viewer({ comparisonId, before, after, pair, selected, onSelect, 
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-3 py-1.5 text-[12px] text-muted">
         {diff && (
           <span className="flex items-center gap-1">
-            {diff.aligned ? <>Área com diferença: <b className="tabular-nums text-ink">{diff.changed_pct!.toLocaleString("pt-BR")}%</b> <InfoTip term="changed" size={12} /></> : <>Sem alinhamento <InfoTip term="alignment" size={12} text={METHOD.none} /></>}
+            {diff.aligned ? <>Área com diferença{total > 2 && ` (${firstLabel.toLowerCase()} → ${secondLabel.toLowerCase()})`}: <b className="tabular-nums text-ink">{diff.changed_pct!.toLocaleString("pt-BR")}%</b> <InfoTip term="changed" size={12} /></> : <>Sem alinhamento <InfoTip term="alignment" size={12} text={METHOD.none} /></>}
           </span>
         )}
         {diff?.aligned && <span className="hidden md:inline">{METHOD[diff.method]}</span>}
         {current && <span className="flex items-center gap-1.5 text-ink"><Num n={current.n} color={KIND[current.kind].color} small />{current.title}</span>}
         <span className="ml-auto">{full ? "Rolagem amplia" : "Ctrl + rolagem amplia"} · arraste para mover</span>
       </footer>
+      </div>
     </section>
   );
 }
@@ -267,12 +339,12 @@ interface PaneProps {
   label: string;
   endLabel?: string;
   marks: Mark[];
-  offset?: { x: number; y: number };
+  offset?: Point;
   /** zoom com a rolagem sem Ctrl (tela cheia, onde não há página para rolar) */
   wheelZoom: boolean;
   selected: number | null;
   onSelect: (n: number | null) => void;
-  /** modo cortina: recebe a fração da imagem em que o depois começa */
+  /** modo cortina: recebe a fração da imagem em que a segunda foto começa */
   curtain?: (clip: number) => ReactNode;
   children?: ReactNode;
 }
@@ -374,7 +446,7 @@ function Pane({ view, setView, ratio, label, endLabel, marks, offset = NO_OFFSET
       <span className={`${chip} left-2.5`}>{label}</span>
       {endLabel && <span className={`${chip} right-2.5`}>{endLabel}</span>}
       {curtain && (
-        <div role="slider" tabIndex={0} aria-label="Divisória entre antes e depois" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(at * 100)}
+        <div role="slider" tabIndex={0} aria-label={`Divisória entre ${label} e ${endLabel}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(at * 100)}
           onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={moveSplit}
           onKeyDown={(e) => {
             const step = e.key === "ArrowLeft" ? -0.02 : e.key === "ArrowRight" ? 0.02 : 0;

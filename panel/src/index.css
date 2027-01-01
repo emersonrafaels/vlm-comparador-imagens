@@ -34,6 +34,7 @@ body {
 
 /* papel milimetrado sutil atrás do conteúdo principal */
 .grade {
+  position: relative; /* segura os textos só para leitor de tela, que senão esticam a página */
   background-image:
     linear-gradient(to right, rgb(36 80 184 / 0.045) 1px, transparent 1px),
     linear-gradient(to bottom, rgb(36 80 184 / 0.045) 1px, transparent 1px);

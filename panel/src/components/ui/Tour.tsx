@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { reveal } from "./Section";
 
 export interface TourStep {
   /** valor do atributo data-tour do elemento a destacar; sem alvo, o passo aparece centralizado */
@@ -56,6 +57,7 @@ export function Tour({ steps, open, onClose }: { steps: TourStep[]; open: boolea
     const find = () => {
       if (!step.target) { setTarget(null); setReady(true); return; }
       const el = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
+      reveal(el, true); // o que o passo explica precisa estar à vista
       if (el && el.getClientRects().length) {
         el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.6 ? "start" : "center", behavior: reducedMotion() ? "auto" : "smooth" });
         setTarget(el);

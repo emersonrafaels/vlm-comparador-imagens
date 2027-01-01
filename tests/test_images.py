@@ -11,9 +11,10 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from comparador.alignment import compare_pixels, homography
-from comparador.analysis import sequence_pairs, to_box
-from comparador.ingest import IngestError, ingest, moment_hint
-from comparador.llm_schemas import BoxPx
+from comparador.analysis import sequence_groups, stage_labels, to_analysis, to_box
+from comparador.ingest import IngestError, caption_groups, ingest, is_section, moment_hint, split_by_moment, subject_of
+from comparador.llm_schemas import BoxPx, SequenceOut
+from comparador.models import ImageItem, PairSpec
 from comparador.vision import HIGH_RES, STANDARD, fit_size, limits
 
 
@@ -34,7 +35,7 @@ def test_two_photos_with_hint_from_the_name(tmp_path, cfg):
     files = [("porta_depois.jpg", jpeg(scene(1))), ("porta_antes.jpg", jpeg(scene(2)))]
     images, pdfs = ingest(files, tmp_path, cfg.pipeline)
     assert [i.hint for i in images] == ["after", "before"] and pdfs == []
-    pairs, rest = sequence_pairs(images)
+    pairs, rest = sequence_groups(images)
     assert (pairs[0].before, pairs[0].after, pairs[0].basis) == ("img02", "img01", "caption") and rest == []
 
 
@@ -73,6 +74,92 @@ def test_moment_hint_needs_a_single_moment():
     assert moment_hint("Foto 1 - ANTES") == "before" and moment_hint("Situação encontrada") == "before"
     assert moment_hint("Depois do serviço") == "after"
     assert moment_hint("Antes e depois") is None and moment_hint("antesala restante") is None
+    assert moment_hint("Durante a pintura") == "during" and moment_hint("Serviço em execução") == "during"
+    assert moment_hint("atm 3 pos") == "after" and moment_hint("Pós-obra") == "after" and moment_hint("Pré") == "before"
+    assert moment_hint("Registro antes, durante e pós-serviço 1. Corredor Foto 1 - Antes") == "before"
+    assert moment_hint("Fotos de antes e depois - Foto 2: Depois") == "after"
+    assert moment_hint("Laje pré-moldada") is None and moment_hint("Viga pós-tensionada") is None
+    assert moment_hint("Posição 3") is None and moment_hint("Antes, durante e depois") is None
+
+
+def test_split_by_moment_needs_the_whole_story_in_order():
+    b, d, a = "before", "during", "after"
+    assert split_by_moment([b, d, a, b, a, b, d, d, a]) == [[0, 1, 2], [3, 4], [5, 6, 7, 8]]
+    for hints in ([b, None, a], [d, a], [b, a, d], [b, a, a], [b, b, a], [None, None], []):
+        assert split_by_moment(hints) is None
+
+
+def test_split_by_moment_joins_sections_by_subject():
+    b, d, a = "before", "during", "after"
+    hints = [b, b, b, d, d, d, a, a, a]
+    assert split_by_moment(hints) == [[0, 3, 6], [1, 4, 7], [2, 5, 8]]  # sem legenda, pela posição
+    names = ["Hall", "Frontal", "Lateral", "Lateral", "Hall", "Hall", "Frontal", "hall", "Lateral"]
+    assert split_by_moment(hints, names) == [[0, 4, 5, 7], [1, 6], [2, 3, 8]]
+    # texto vizinho colado na legenda; "atm" não rouba a foto de "lateral do atm"
+    names = ["atm", "lateral do atm", "lateral do atm observações: sem ocorrências", "atm"]
+    assert split_by_moment([b, b, a, a], names) == [[0, 3], [1, 2]]
+    # dois locais em seguida, e uma foto sem par no depois
+    assert split_by_moment([b, b, a, a, b, b, a], ["x", "y", "y", "x", "x", "y", "y"]) == [[0, 3], [1, 2], [5, 6]]
+
+
+def test_subject_drops_the_number_and_the_moment():
+    assert subject_of("Foto 3 - Hall de entrada (antes)") == "Hall de entrada"
+    assert subject_of("Relatório antes e depois 1. Itens Foto nº 12: Lateral do ATM após a pintura") == "Lateral do ATM"
+    assert subject_of("Antes: fachada") == "fachada" and subject_of("Depois") == ""
+
+
+def test_section_title_is_a_short_line_that_starts_with_the_moment():
+    for line in ("ANTES", "2. Durante a pintura", "Pós-pintura", "Fotos antes da pintura", "3 - DEPOIS"):
+        assert is_section(line), line
+    for line in ("Foto 1 - Hall", "Hall antes", "Antes da pintura o terminal tinha ferrugem.", "Posição do ATM", "Depósito"):
+        assert not is_section(line), line
+
+
+def items(*hints):
+    return [
+        ImageItem(id=f"i{n}", name=f"{n}.jpg", file=f"{n}.jpg", source="upload", width=9, height=9, size_bytes=9, hint=h)
+        for n, h in enumerate(hints, 1)
+    ]
+
+
+def test_sequence_uses_the_captions_or_the_group_size():
+    specs, rest = sequence_groups(items("before", "during", "after", "before", "after"))
+    assert [s.images for s in specs] == [["i1", "i2", "i3"], ["i4", "i5"]] and rest == [] and specs[0].basis == "caption"
+    specs, rest = sequence_groups(items(*[None] * 7), 3)
+    assert [s.images for s in specs] == [["i1", "i2", "i3"], ["i4", "i5", "i6"]] and [u.image for u in rest] == ["i7"]
+    specs, _ = sequence_groups(items("after", "during", "before"), 3)  # legenda fora de ordem
+    assert specs[0].images == ["i3", "i2", "i1"]
+
+
+def test_what_the_model_says_of_each_photo_goes_to_its_place():
+    base = {
+        "same_scene": "yes", "same_scene_reason": "", "order_plausible": "yes", "order_reason": "", "before_description": "a",
+        "after_description": "d", "change_level": "major", "summary": "", "prompt_answer": "", "unchanged": [],
+        "capture_differences": [], "limitations": [], "answer_points": ["trocou"], "service": "partial",
+        "service_reason": "falta pintar", "pending": ["pintura"],
+    }  # fmt: skip
+    change = {
+        "title": "Porta", "kind": "repaired", "description": "", "before_state": "velha", "after_state": "nova",
+        "relevance": "high", "confidence": "high", "before_box": None, "after_box": {"x1": 0, "y1": 0, "x2": 200, "y2": 100},
+        "during": [{"image": 3, "state": "lixada", "box": {"x1": 0, "y1": 0, "x2": 50, "y2": 50}},
+                   {"image": 9, "state": "?", "box": None}],
+        "first_image": 3,
+    }  # fmt: skip
+    out = SequenceOut(
+        **base, changes=[change], during_descriptions=[{"image": 3, "description": "c"}],
+        steps=[{"from_image": 3, "to_image": 4, "summary": "pintou"}],
+    )  # fmt: skip
+    a = to_analysis(out, [(100, 100), (100, 100), (100, 100), (400, 200)])
+    c = a.changes[0]
+    assert [d.state for d in c.during] == ["", "lixada"] and c.during[1].box.w == 0.5 and c.after_box.w == 0.5
+    assert a.during_descriptions == ["", "c"] and a.steps == ["", "", "pintou"] and c.first_image == 3
+    assert a.service == "partial" and a.pending == ["pintura"] and a.answer_points == ["trocou"]
+
+
+def test_labels_and_pairs_saved_before_groups_existed():
+    assert stage_labels(2) == ["ANTES", "DEPOIS"] and stage_labels(3) == ["ANTES", "DURANTE", "DEPOIS"]
+    assert stage_labels(4) == ["ANTES", "DURANTE 1", "DURANTE 2", "DEPOIS"]
+    assert PairSpec.model_validate_json('{"before": "a", "after": "b"}').images == ["a", "b"]
 
 
 # ------------------------------------------------------------------ PDF
@@ -92,6 +179,47 @@ def test_pdf_side_by_side_keeps_reading_order_and_captions(tmp_path, cfg):
     assert pdfs == ["laudo.pdf"] and [i.caption for i in images] == ["Antes", "Depois", "Foto 3 - antes", "Foto 4 - depois"]
     assert [i.hint for i in images] == ["before", "after"] * 2
     assert {(i.source, i.page) for i in images} == {("pdf_image", 1)}
+
+
+def test_pdf_with_sections_down_the_pages(tmp_path, cfg):
+    """O título da seção vale para todas as fotos até o próximo, mesmo em outra página."""
+
+    def draw(c):
+        c.drawString(50, 800, "Relatório de atendimento: registro antes, durante e depois")
+        c.drawString(50, 770, "1. ANTES")
+        c.drawString(50, 745, "Foto 1 - Hall")
+        put(c, scene(1), 50, 575)
+        c.drawString(50, 555, "Foto 2 - Lateral")
+        put(c, scene(2), 50, 385)
+        c.drawString(50, 370, "2. DURANTE A PINTURA")  # encostado na foto de cima, com as fotos na outra página
+        c.showPage()
+        c.drawString(50, 745, "Foto 3 - Hall")
+        put(c, scene(3), 50, 575)
+        c.drawString(50, 555, "Foto 4 - Lateral")
+        put(c, scene(4), 50, 385)
+        c.drawString(50, 340, "3. PÓS-PINTURA")
+        c.drawString(50, 320, "Foto 5 - Hall")
+        put(c, scene(5), 50, 150)
+        c.showPage()
+        c.drawString(50, 745, "Foto 6 - Lateral")
+        put(c, scene(6), 50, 575)
+        c.drawString(50, 550, "Observações: área isolada durante a pintura")
+
+    images, _ = ingest([("r.pdf", pdf(draw))], tmp_path, cfg.pipeline)
+    assert [i.hint for i in images] == ["before", "before", "during", "during", "after", "after"]
+    assert images[3].section == "2. DURANTE A PINTURA" and images[1].caption == "Foto 2 - Lateral"
+    assert caption_groups(images) == ([[0, 2, 4], [1, 3, 5]], True)
+
+
+def test_pdf_caption_below_the_photo_is_not_a_section(tmp_path, cfg):
+    def draw(c):
+        for k, text in enumerate(("Antes", "Depois")):
+            put(c, scene(k + 1), 50, 585 - k * 200)
+            c.drawString(50, 570 - k * 200, text)
+        put(c, scene(3), 50, 150)
+
+    images, _ = ingest([("r.pdf", pdf(draw))], tmp_path, cfg.pipeline)
+    assert [(i.hint, i.section) for i in images] == [("before", ""), ("after", ""), (None, "")]
 
 
 def test_pdf_stacked_photos_do_not_share_the_caption_between_them(tmp_path, cfg):

@@ -1,8 +1,8 @@
-import { ArrowLeftRight, FileText, FileUp, Image as ImageIcon, Images, Loader2, Play, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { ArrowLeftRight, FileText, FileUp, Image as ImageIcon, Images, Loader2, Play, Plus, Upload, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { api, type AppSettings, type ComparisonDetail } from "../api";
-import { plural } from "../format";
-import type { Draft } from "./InputTab";
+import { plural, stageLabels, toSpec } from "../format";
+import type { Draft } from "./AnalyzeDialog";
 import { PromptBox } from "./PromptBox";
 import { Tooltip } from "./ui/Tooltip";
 
@@ -11,6 +11,10 @@ const isImage = (f: File) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|b
 const ACCEPT_IMAGE = "image/*";
 const ACCEPT_ALL = "image/*,application/pdf,.pdf";
 
+const present = (l: (File | null)[]) => l.filter((f): f is File => !!f);
+/** A lista com o item `i` e o seguinte trocados. */
+const swapAt = <T,>(l: T[], i: number): T[] => l.map((x, k) => (k === i ? l[i + 1] : k === i + 1 ? l[i] : x));
+
 interface Props {
   config: AppSettings;
   /** enviado; com `run`, já começa a análise */
@@ -18,17 +22,26 @@ interface Props {
   cancel?: () => void;
 }
 
-/** Envio: duas imagens (antes e depois) ou um PDF / várias imagens, mais o pedido. */
+// "antes, depois, durante" é a ordem alfabética com que o sistema entrega os arquivos
+const moment = (f: File) => {
+  const found = [/antes|before/i, /durante|during/i, /depois|after|(^|[^a-zà-ÿ])p[oó]s([^a-zà-ÿ]|$)/i].flatMap((r, i) => (r.test(f.name) ? [i] : []));
+  return found.length === 1 ? found[0] : null;
+};
+/** Do antes ao depois, quando todos os nomes dizem o momento; senão, na ordem em que vieram. */
+const inOrder = (list: File[]) => (list.every((f) => moment(f) !== null) ? [...list].sort((a, b) => moment(a)! - moment(b)!) : list);
+
+/** Envio: as fotos do mesmo lugar (antes, durantes e depois) ou um PDF / fotos de vários lugares, mais o pedido. */
 export function NewComparison({ config, created, cancel }: Props) {
-  const [kind, setKind] = useState<"two" | "many">("two");
+  const [kind, setKind] = useState<"one" | "many">("one");
   const [slots, setSlots] = useState<(File | null)[]>([null, null]);
   const [files, setFiles] = useState<File[]>([]);
+  const max = config.limits.max_group_images;
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState(config.presets[0]?.prompt ?? "");
   const [busy, setBusy] = useState<"run" | "send" | null>(null);
   const [error, setError] = useState("");
 
-  /** Recebe arquivos de qualquer origem: PDF ou mais de duas imagens vão para o envio em conjunto. */
+  /** Recebe arquivos de qualquer origem: PDF ou fotos demais para um grupo vão para o envio em conjunto. */
   const receive = (list: File[], slot?: number) => {
     const ok = list.filter((f) => isPdf(f) || isImage(f));
     const big = ok.find((f) => f.size > config.limits.max_file_mb * 1024 * 1024);
@@ -36,11 +49,13 @@ export function NewComparison({ config, created, cancel }: Props) {
     const good = ok.filter((f) => f !== big);
     if (!good.length) return;
     if (kind === "many") { setFiles((f) => [...f, ...good]); return; }
-    const placed = [...slots];
+    let placed = [...slots];
     if (good.length === 1 && slot !== undefined) placed[slot] = good[0];
-    else if (good.length === 2 && !slots.some(Boolean)) { placed[0] = good[0]; placed[1] = good[1]; }
-    else good.forEach((f) => { const free = placed.indexOf(null); if (free >= 0) placed[free] = f; else placed.push(f); });
-    if (good.some(isPdf) || placed.length > 2) { setKind("many"); setFiles(placed.filter((f): f is File => !!f)); setSlots([null, null]); }
+    else {
+      good.forEach((f) => { const free = placed.indexOf(null); if (free >= 0) placed[free] = f; else placed.push(f); });
+      if (!placed.includes(null)) placed = inOrder(placed as File[]);
+    }
+    if (good.some(isPdf) || placed.length > max) { setKind("many"); setFiles(present(placed)); setSlots([null, null]); }
     else setSlots(placed);
   };
 
@@ -56,10 +71,21 @@ export function NewComparison({ config, created, cancel }: Props) {
     return () => window.removeEventListener("paste", paste);
   }, []);
 
-  const chosen = kind === "two" ? slots.filter((f): f is File => !!f) : files;
-  const enough = kind === "two" ? chosen.length === 2 : chosen.some(isPdf) || chosen.length >= 2;
+  /** Troca de aba levando os arquivos, quando cabem. */
+  const choose = (k: "one" | "many") => {
+    setError("");
+    if (k === kind) return;
+    if (k === "many") { setFiles(present(slots)); setSlots([null, null]); }
+    else if (files.length <= max && !files.some(isPdf)) { const l: (File | null)[] = inOrder(files); while (l.length < 2) l.push(null); setSlots(l); setFiles([]); }
+    setKind(k);
+  };
+  const setSlot = (i: number, f: File | null) => setSlots(slots.map((x, k) => (k === i ? f : x)));
+  const labels = stageLabels(slots.length);
+
+  const chosen = kind === "one" ? present(slots) : files;
+  const enough = kind === "one" ? chosen.length === slots.length : chosen.some(isPdf) || chosen.length >= 2;
   const tooMany = chosen.length > config.limits.max_images;
-  const missing = tooMany ? `São arquivos demais: o limite é ${config.limits.max_images}` : !enough ? (kind === "two" ? "Escolha a imagem do antes e a do depois" : "Escolha um PDF ou pelo menos duas imagens") : "";
+  const missing = tooMany ? `São arquivos demais: o limite é ${config.limits.max_images}` : !enough ? (kind === "one" ? (slots.length === 2 ? "Escolha a imagem do antes e a do depois" : "Escolha a imagem de cada espaço ou tire o que sobrar") : "Escolha um PDF ou pelo menos duas imagens") : "";
   const problem = missing || (!prompt.trim() ? "Escreva o que você quer saber" : !config.api_available ? "Nenhum provedor com credencial: preencha config/.secrets.toml e reinicie" : "");
 
   const send = async (run: boolean) => {
@@ -68,9 +94,9 @@ export function NewComparison({ config, created, cancel }: Props) {
     setError("");
     try {
       const c = await api.create(chosen, title);
-      // nos dois espaços, quem diz qual é o antes é a pessoa: o par vai pronto
-      const two = kind === "two";
-      created(c, { prompt, pairing: two ? "manual" : "auto", pairs: two ? [{ before: c.images[0].id, after: c.images[1].id }] : [] }, run);
+      // nos espaços, quem diz a ordem é a pessoa: o grupo vai pronto
+      const one = kind === "one";
+      created(c, { prompt, pairing: one ? "manual" : "auto", pairs: one ? [toSpec(c.images.map((i) => i.id))] : [] }, run);
     } catch (e) {
       setError((e as Error).message);
       setBusy(null);
@@ -82,7 +108,7 @@ export function NewComparison({ config, created, cancel }: Props) {
       <div className="mb-5 flex items-start justify-between gap-4">
         <div>
           <h2 className="largo text-[28px] font-bold leading-tight">Nova comparação</h2>
-          <p className="text-muted">Envie o antes e o depois, diga o que quer saber e o modelo aponta o que mudou.</p>
+          <p className="text-muted">Envie o antes, o depois e, se houver, fotos do durante. Diga o que quer saber e o modelo aponta o que mudou.</p>
         </div>
         {cancel && <button type="button" onClick={cancel} aria-label="Fechar" className="rounded-full p-2 text-muted hover:bg-sheet hover:text-ink"><X size={20} /></button>}
       </div>
@@ -90,19 +116,32 @@ export function NewComparison({ config, created, cancel }: Props) {
       <div className="space-y-6 rounded-2xl border border-line bg-sheet p-6">
         <div data-tour="upload">
           <div role="tablist" aria-label="O que enviar" className="mb-3 inline-flex rounded-lg bg-paper p-1 text-sm">
-            {([["two", "Duas imagens", ImageIcon], ["many", "PDF ou várias imagens", Images]] as const).map(([k, label, Icon]) => (
-              <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => { setKind(k); setError(""); }}
+            {([["one", "Fotos do mesmo lugar", ImageIcon], ["many", "PDF ou vários locais", Images]] as const).map(([k, label, Icon]) => (
+              <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => choose(k)}
                 className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 transition-colors ${kind === k ? "bg-sheet font-semibold text-blueprint shadow-sm" : "text-muted hover:text-ink"}`}><Icon size={16} aria-hidden />{label}</button>
             ))}
           </div>
-          {kind === "two" ? (
-            <div className="grid items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
-              <DropSlot label="Antes" file={slots[0]} onFiles={(f) => receive(f, 0)} clear={() => setSlots([null, slots[1]])} />
-              <Tooltip content="Trocar o antes com o depois">
-                <button type="button" aria-label="Trocar o antes com o depois" disabled={!chosen.length} onClick={() => setSlots([slots[1], slots[0]])} className="mx-auto rounded-full border border-line p-2 text-muted hover:border-blueprint hover:text-blueprint disabled:opacity-40"><ArrowLeftRight size={18} /></button>
-              </Tooltip>
-              <DropSlot label="Depois" file={slots[1]} onFiles={(f) => receive(f, 1)} clear={() => setSlots([slots[0], null])} />
-            </div>
+          {kind === "one" ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                {slots.map((f, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && (
+                      <Tooltip content="Trocar estas duas de lugar">
+                        <button type="button" aria-label={`Trocar de lugar: ${labels[i - 1]} e ${labels[i]}`} disabled={!f && !slots[i - 1]} onClick={() => setSlots(swapAt(slots, i - 1))} className="rounded-full border border-line p-1.5 text-muted hover:border-blueprint hover:text-blueprint disabled:opacity-40"><ArrowLeftRight size={16} /></button>
+                      </Tooltip>
+                    )}
+                    <div className={`min-w-0 flex-[1_1_160px] ${slots.length > 4 ? "max-w-[270px]" : ""}`}>
+                      <DropSlot label={labels[i]} file={f} multiple onFiles={(l) => receive(l, i)} clear={() => setSlot(i, null)} remove={!f && slots.length > 2 ? () => setSlots(slots.filter((_, k) => k !== i)) : undefined} />
+                    </div>
+                  </Fragment>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+                <button type="button" disabled={slots.length >= max} onClick={() => setSlots([...slots.slice(0, -1), null, slots[slots.length - 1]])} className="flex items-center gap-1 rounded-lg border border-line bg-sheet px-2.5 py-1 font-medium text-ink hover:border-blueprint/50 disabled:opacity-50"><Plus size={14} /> Foto do durante</button>
+                De 2 a {max} fotos do mesmo lugar, da mais antiga para a mais recente. Pode soltar todas de uma vez.
+              </div>
+            </>
           ) : (
             <Drop accept={ACCEPT_ALL} multiple onFiles={receive} className="flex min-h-36 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-line bg-paper/50 px-6 py-6 text-center">
               <FileUp size={28} className="text-blueprint" />
@@ -137,7 +176,7 @@ export function NewComparison({ config, created, cancel }: Props) {
             </button>
           </Tooltip>
           {kind === "many" && (
-            <Tooltip content={missing || "Só extrai as imagens: você confere, forma os pares e analisa depois"}>
+            <Tooltip content={missing || "Só extrai as imagens: você confere, ajusta os grupos se precisar e analisa depois"}>
               <button type="button" onClick={() => send(false)} disabled={!!missing || !!busy} className="flex items-center gap-2 rounded-lg border border-line px-4 py-2 font-medium hover:border-blueprint/50 disabled:pointer-events-none disabled:opacity-50">
                 {busy === "send" ? <Loader2 size={17} className="animate-spin" /> : <Upload size={17} />} Conferir as imagens antes
               </button>
@@ -150,15 +189,16 @@ export function NewComparison({ config, created, cancel }: Props) {
   );
 }
 
-function DropSlot({ label, file, onFiles, clear }: { label: string; file: File | null; onFiles: (f: File[]) => void; clear: () => void }) {
+function DropSlot({ label, file, multiple, onFiles, clear, remove }: { label: string; file: File | null; multiple?: boolean; onFiles: (f: File[]) => void; clear: () => void; remove?: () => void }) {
   return (
     <div className="relative">
-      <Drop accept={ACCEPT_IMAGE} onFiles={onFiles} label={`Escolher a imagem: ${label}`}
+      <Drop accept={ACCEPT_IMAGE} multiple={multiple} onFiles={onFiles} label={`Escolher a imagem: ${label}`}
         className={`flex h-60 flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 text-center ${file ? "border-line bg-paper" : "border-dashed border-line bg-paper/50 px-4"}`}>
         {file ? <Preview file={file} className="size-full object-contain" /> : (
           <><ImageIcon size={28} className="text-blueprint" /><b className="font-semibold">{label}</b><span className="text-[13px] text-muted">Arraste, cole ou clique para escolher</span></>
         )}
       </Drop>
+      {remove && <button type="button" aria-label={`Tirar o espaço: ${label}`} title="Tirar este espaço" onClick={remove} className="absolute right-2 top-2 rounded-full bg-sheet p-1.5 text-muted shadow hover:text-bad"><X size={15} /></button>}
       {file && (
         <>
           <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md bg-ink/80 px-2 py-0.5 text-[12px] font-semibold uppercase tracking-wide text-white">{label}</span>

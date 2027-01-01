@@ -14,6 +14,7 @@ YesNo = Literal["yes", "no", "undetermined"]
 YesPartialNo = Literal["yes", "partial", "no", "undetermined"]
 ChangeKind = Literal["added", "removed", "modified", "moved", "repaired", "damaged"]
 ChangeLevel = Literal["none", "minor", "moderate", "major"]
+ServiceVerdict = Literal["executed", "partial", "not_executed", "undetermined", "not_applicable"]
 
 
 class BoxPx(BaseModel):
@@ -51,14 +52,56 @@ class PairOut(BaseModel):
     limitations: list[str] = Field(description="o que não dá para afirmar e por quê; vazia se nada")
     change_level: ChangeLevel = Field(description="tamanho do conjunto das mudanças reais")
     summary: str = Field(description="resumo do que mudou, em 2 a 4 frases")
-    prompt_answer: str = Field(description="resposta direta ao pedido da pessoa")
+    service_reason: str = Field(description="o que nas imagens sustenta o parecer, em uma frase; vazio se not_applicable")
+    service: ServiceVerdict = Field(
+        description="o serviço que as imagens documentam foi executado? executed = concluído; partial = feito em parte, ou com "
+        "pendência; not_executed = o depois está como o antes; undetermined = as imagens não bastam para dizer; "
+        "not_applicable = não se trata de um serviço (ex.: versões de um documento)"
+    )
+    pending: list[str] = Field(description="o que falta ou ficou mal-acabado, um item por pendência; vazia se nada")
+    prompt_answer: str = Field(description="resposta direta ao pedido da pessoa, em 1 ou 2 frases curtas")
+    answer_points: list[str] = Field(
+        description="o que sustenta e detalha a resposta, em tópicos: uma ideia por item, até 20 palavras cada, de 2 a 6 "
+        "itens, do mais para o menos importante, sem repetir prompt_answer"
+    )
 
 
-class PairingItem(BaseModel):
-    before_image: int = Field(description="número da imagem do antes")
-    after_image: int = Field(description="número da imagem do depois")
-    subject: str = Field(description="o que o par mostra, até 8 palavras")
-    reason: str = Field(description="por que formam par e como se definiu a ordem, em uma frase")
+class DuringOut(BaseModel):
+    image: int = Field(description="número da imagem do DURANTE")
+    state: str = Field(description="como o item está nesta imagem, em poucas palavras")
+    box: BoxPx | None = Field(description="região nesta imagem; null se não dá para localizar")
+
+
+class SequenceChangeOut(ChangeOut):
+    during: list[DuringOut] = Field(description="uma entrada por imagem do DURANTE, na ordem")
+    first_image: int = Field(description="número da primeira imagem em que a mudança já aparece, mesmo incompleta (2 ou mais)")
+
+
+class DuringDescriptionOut(BaseModel):
+    image: int
+    description: str = Field(description="o que a imagem mostra, em 1 a 3 frases")
+
+
+class StepOut(BaseModel):
+    from_image: int
+    to_image: int = Field(description="a imagem seguinte")
+    summary: str = Field(description="o que aconteceu nesta etapa, em 1 a 3 frases; diga se nada mudou")
+
+
+class SequenceOut(PairOut):
+    """Grupo com três ou mais imagens: o mesmo de um par, mais o que cada foto do meio mostra."""
+
+    changes: list[SequenceChangeOut] = Field(
+        description="mudanças reais do conjunto, inclusive as que só aparecem no durante; da mais para a menos importante"
+    )
+    during_descriptions: list[DuringDescriptionOut] = Field(description="uma por imagem do DURANTE")
+    steps: list[StepOut] = Field(description="uma por etapa: imagem 1 para 2, 2 para 3 e assim por diante")
+
+
+class GroupItem(BaseModel):
+    images: list[int] = Field(description="números das imagens, da mais antiga (antes) para a mais recente (depois); 2 ou mais")
+    subject: str = Field(description="o que o grupo mostra, até 8 palavras")
+    reason: str = Field(description="por que formam um grupo e como se definiu a ordem, em uma frase")
     basis: Literal["caption", "visual", "sequence"]
     confidence: Level
 
@@ -69,18 +112,18 @@ class UnpairedItem(BaseModel):
 
 
 class PairingOut(BaseModel):
-    pairs: list[PairingItem]
+    groups: list[GroupItem]
     unpaired: list[UnpairedItem]
 
 
 class KeyPointOut(BaseModel):
-    text: str
-    pairs: list[int] = Field(description="números dos pares que sustentam o ponto")
+    text: str = Field(description="uma ideia só, até 25 palavras")
+    pairs: list[int] = Field(description="números dos grupos que sustentam o ponto")
     relevance: Level
 
 
 class SynthesisOut(BaseModel):
     headline: str
-    prompt_answer: str
+    prompt_answer: str = Field(description="resposta direta ao pedido, em 1 ou 2 frases curtas")
     key_points: list[KeyPointOut]
     attention: list[str]

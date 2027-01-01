@@ -63,8 +63,11 @@ class Pipeline(BaseModel):
     parallel_pairs: int = Field(3, ge=1, le=16)
     max_images: int = 40
     max_pairs: int = 20
+    max_group_images: int = Field(6, ge=2, le=12)
     max_file_mb: int = 50
     max_pdf_pages: int = 100
+    parallel_pdfs: int = Field(2, ge=1, le=8)
+    max_batch_files: int = 200
     pairing_image_side: int = 768
 
 
@@ -107,6 +110,7 @@ class Costs(BaseModel):
 class Prompts(BaseModel):
     version: str
     compare: str
+    sequence: str
     pairing: str
     synthesis: str
 

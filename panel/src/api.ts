@@ -3,7 +3,10 @@ export type Level = "high" | "medium" | "low";
 export type YesNo = "yes" | "no" | "undetermined";
 export type ChangeKind = "added" | "removed" | "modified" | "moved" | "repaired" | "damaged";
 export type ChangeLevel = "none" | "minor" | "moderate" | "major";
+/** O serviço que as fotos documentam foi executado? */
+export type Service = "executed" | "partial" | "not_executed" | "undetermined" | "not_applicable";
 export type PairingMode = "auto" | "sequence" | "manual";
+export type Moment = "before" | "during" | "after";
 export type RunStatus = "running" | "done" | "error" | "canceled";
 export type Stage = "pairing" | "alignment" | "comparison" | "synthesis";
 
@@ -15,15 +18,19 @@ export interface ImageItem {
   pdf: string | null;
   page: number | null;
   caption: string;
-  hint: "before" | "after" | null;
+  /** título da seção do PDF, ex.: "Durante a pintura"; vazio em imagens antigas */
+  section?: string;
+  hint: Moment | null;
   width: number;
   height: number;
   size_bytes: number;
   taken_at: string | null;
 }
 
+/** Um grupo: duas ou mais fotos do mesmo lugar. Análises antigas não têm `during`. */
 export interface PairSpec {
   before: string;
+  during?: string[];
   after: string;
   subject?: string;
   reason?: string;
@@ -45,6 +52,10 @@ export interface Change {
   confidence: Level;
   before_box: Box | null;
   after_box: Box | null;
+  /** como o item aparece em cada foto do durante, na ordem */
+  during?: { state: string; box: Box | null }[];
+  /** posição (1 = antes) da foto em que a mudança aparece primeiro */
+  first_image?: number | null;
 }
 
 export interface PairAnalysis {
@@ -57,10 +68,18 @@ export interface PairAnalysis {
   change_level: ChangeLevel;
   summary: string;
   prompt_answer: string;
+  /** a resposta em tópicos; ausente em análises antigas, como os três campos seguintes */
+  answer_points?: string[];
+  service?: Service;
+  service_reason?: string;
+  pending?: string[];
   changes: Change[];
   unchanged: string[];
   capture_differences: string[];
   limitations: string[];
+  during_descriptions?: string[];
+  /** o que aconteceu entre cada foto e a seguinte; vazia com duas fotos */
+  steps?: string[];
 }
 
 export interface PixelDiff {
@@ -83,7 +102,10 @@ export interface PairResult {
   spec: Required<PairSpec>;
   status: "queued" | "running" | "done" | "error";
   error: string | null;
+  /** do antes ao depois */
   diff: PixelDiff | null;
+  /** de cada foto à seguinte; vazia com duas fotos */
+  step_diffs?: (PixelDiff | null)[];
   analysis: PairAnalysis | null;
 }
 
@@ -125,6 +147,7 @@ export interface Run {
   mode: "api" | "simulated";
   prompt: string;
   pairing: PairingMode;
+  group_size?: number;
   main_model: string;
   fast_model: string;
   effort: string;
@@ -132,6 +155,8 @@ export interface Run {
   pairs: PairResult[];
   unpaired: { image: string; reason: string }[];
   synthesis: Synthesis | null;
+  /** parecer do conjunto, calculado a partir dos grupos */
+  service?: Service;
   calls: LlmCall[];
   cost_usd: number;
   cost_brl: number;
@@ -170,7 +195,11 @@ export interface ComparisonDetail {
   created_at: string;
   images: ImageItem[];
   pdfs: string[];
+  /** lote de que veio */
+  batch_id?: string | null;
   runs: RunSummary[];
+  /** grupos que as legendas e as seções do PDF definem; vazia quando não bastam */
+  caption_groups: string[][];
 }
 
 export interface Preset { id: string; label: string; prompt: string }
@@ -197,6 +226,8 @@ export interface ModelOption {
 export interface AppSettings {
   environment: string;
   version: string;
+  /** o servidor está com código antigo e precisa ser reiniciado; ausente num servidor anterior a este campo */
+  outdated?: boolean;
   mode: "api" | "simulated";
   api_available: boolean;
   main_model: string;
@@ -205,7 +236,7 @@ export interface AppSettings {
   notice: string;
   prompts_version: string;
   usd_brl_rate: number;
-  limits: { max_images: number; max_pairs: number; max_file_mb: number; max_pdf_pages: number };
+  limits: { max_images: number; max_pairs: number; max_group_images: number; max_file_mb: number; max_pdf_pages: number; max_batch_files: number };
   presets: Preset[];
   provider_choices: ProviderChoice[];
   keyed_providers: string[];
@@ -244,9 +275,85 @@ export interface RunRequest {
   prompt: string;
   pairing: PairingMode;
   pairs?: PairSpec[];
+  /** fotos por grupo, com pairing = "sequence" */
+  group_size?: number;
   main_model?: string;
   fast_model?: string;
   refresh?: boolean;
+}
+
+export interface GroupResult {
+  n: number;
+  subject: string;
+  thumbs: string[];
+  service: Service;
+  service_reason: string;
+  pending: string[];
+  change_level: ChangeLevel | null;
+  n_changes: number;
+  error: string | null;
+}
+
+/** Um relatório do lote: um PDF ou as fotos de uma pasta. */
+export interface BatchItem {
+  id: string;
+  file: string;
+  /** nomes das fotos; vazia se é um PDF */
+  photos: string[];
+  folder: string;
+  size_bytes: number;
+  status: "queued" | "running" | "done" | "error";
+  /** arquivo não aceito ou acima do limite: não há o que repetir */
+  refused: boolean;
+  error: string | null;
+  comparison_id: string | null;
+  run_id: string | null;
+  n_images: number;
+  n_unpaired: number;
+  cost_brl: number;
+  duration_s: number;
+  finished_at: string | null;
+  result: {
+    service: Service;
+    headline: string;
+    reasons: string[];
+    pending: string[];
+    attention: string[];
+    /** por que uma pessoa precisa conferir; vazia se não precisa */
+    review: string[];
+    n_changes: number;
+    change_level: ChangeLevel | null;
+    groups: GroupResult[];
+  } | null;
+}
+
+export type BatchStatus = "receiving" | "running" | "stopping" | "done" | "canceled" | "interrupted";
+
+export interface Batch {
+  id: string;
+  title: string;
+  created_at: string;
+  finished_at: string | null;
+  status: BatchStatus;
+  mode: "api" | "simulated";
+  prompt: string;
+  main_model: string;
+  fast_model: string;
+  effort: string;
+  items: BatchItem[];
+}
+
+export interface BatchSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  status: BatchStatus;
+  mode: "api" | "simulated";
+  n_items: number;
+  n_done: number;
+  n_errors: number;
+  services: Partial<Record<Service, number>>;
+  cost_brl: number;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -257,6 +364,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return (r.status === 204 || r.status === 202 ? undefined : await r.json()) as T;
 }
+
+/** Lote vindo de um servidor de antes das fotos em lote, que não manda `photos`. */
+const withPhotos = (b: Batch): Batch => ({ ...b, items: b.items.map((i) => ({ ...i, photos: i.photos ?? [] })) });
+
+const batchUrl = (id: string) => `/api/batches/${encodeURIComponent(id)}`;
+/** Endereço da base de resultado do lote, em Excel. */
+export const resultsUrl = (id: string) => `${batchUrl(id)}/results.xlsx`;
 
 const base = (id: string) => `/api/comparisons/${encodeURIComponent(id)}`;
 
@@ -278,5 +392,17 @@ export const api = {
     request<Run>(`${base(id)}/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   run: (id: string) => request<Run>(`/api/runs/${encodeURIComponent(id)}`),
   cancel: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  batches: () => request<BatchSummary[]>("/api/batches"),
+  batch: (id: string) => request<Batch>(batchUrl(id)).then(withPhotos),
+  createBatch: (body: { title: string; prompt: string; main_model: string; fast_model: string }) =>
+    request<Batch>("/api/batches", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  addBatchFile: (id: string, file: File, path: string, signal?: AbortSignal) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("path", path);
+    return request<BatchItem>(`${batchUrl(id)}/files`, { method: "POST", body: form, signal });
+  },
+  runBatch: (id: string, action: "start" | "retry" | "cancel") => request<Batch>(`${batchUrl(id)}/${action}`, { method: "POST" }).then(withPhotos),
+  removeBatch: (id: string) => request<void>(batchUrl(id), { method: "DELETE" }),
   metrics: () => request<Metrics>("/api/metrics"),
 };

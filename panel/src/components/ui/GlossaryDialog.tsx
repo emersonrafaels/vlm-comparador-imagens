@@ -24,7 +24,7 @@ export function GlossaryDialog({ onClose }: { onClose: () => void }) {
         <div className="px-6 pt-4">
           <label className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 focus-within:border-blueprint">
             <Search size={16} className="text-muted" />
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar termo (ex.: kappa, trava, peso)" className="w-full bg-transparent text-sm outline-none" />
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar termo (ex.: grupo, cortina, lote)" className="w-full bg-transparent text-sm outline-none" />
           </label>
         </div>
         <dl className="max-h-[65vh] divide-y divide-line/70 overflow-y-auto px-6 py-2">

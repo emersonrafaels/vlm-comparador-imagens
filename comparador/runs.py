@@ -23,7 +23,8 @@ class RunRequest(BaseModel):
 
     prompt: str = Field(min_length=3, max_length=8000)
     pairing: PairingMode = "auto"
-    pairs: list[PairSpec] = Field(default=[], description="pares escolhidos, com pairing = manual")
+    pairs: list[PairSpec] = Field(default=[], description="grupos escolhidos, com pairing = manual")
+    group_size: int = Field(2, ge=2, description="fotos por grupo, com pairing = sequence")
     main_model: str = ""
     fast_model: str = ""
     effort: Effort | None = None
@@ -40,30 +41,57 @@ class RunManager:
         self.cfg, self.store, self._client = cfg, store, client
         self._cancel: dict[str, threading.Event] = {}
         self._starting = threading.Lock()
+        self.on_end: list[Callable[[Run], None]] = []  # avisados quando uma análise termina, com qualquer desfecho
 
     def start(self, comparison: Comparison, req: RunRequest) -> Run:
-        """Valida o pedido e começa a análise; devolve o estado inicial.
+        """Valida o pedido e começa a análise em segundo plano; devolve o estado inicial.
 
         Raises:
-            RunError: já há análise em andamento, pares inválidos ou provedor sem credencial.
+            RunError: já há análise em andamento, grupos inválidos ou provedor sem credencial.
+        """
+        run = self._register(comparison, req)
+        threading.Thread(
+            target=self._work, args=(comparison, run.model_copy(deep=True), req), daemon=True, name=f"run-{run.id}"
+        ).start()
+        return run
+
+    def run_now(self, comparison: Comparison, req: RunRequest) -> Run:
+        """Como `start`, mas só volta com a análise terminada (usado pelo lote, que já tem a própria thread)."""
+        run = self._register(comparison, req)
+        self._work(comparison, run, req)
+        return run
+
+    def models(self, main: str, fast: str) -> tuple[str, str]:
+        """Modelos com o prefixo do provedor; vazio = o da configuração.
+
+        Raises:
+            RunError: provedor sem credencial.
         """
         cfg = self.cfg
-        if not req.prompt.strip():
-            raise RunError("Escreva o que você quer saber sobre as imagens.")
-        if req.pairing == "manual":
-            self._validate_pairs(comparison, req.pairs)
-        main, fast = (cfg.full_model(m or d) for m, d in ((req.main_model, cfg.models.main), (req.fast_model, cfg.models.fast)))
+        main, fast = cfg.full_model(main or cfg.models.main), cfg.full_model(fast or cfg.models.fast)
         if not cfg.simulated:
             for provider in {split_model(m)[0] for m in (main, fast)}:
                 if not has_credentials(provider):
                     raise RunError(
                         f"O provedor {provider} está sem credencial. Preencha config/.secrets.toml e reinicie o painel."
                     )
+        return main, fast
+
+    def _register(self, comparison: Comparison, req: RunRequest) -> Run:
+        cfg = self.cfg
+        if not req.prompt.strip():
+            raise RunError("Escreva o que você quer saber sobre as imagens.")
+        if req.pairing == "manual":
+            self._validate_groups(comparison, req.pairs)
+        if req.group_size > cfg.pipeline.max_group_images:
+            raise RunError(f"São fotos demais por grupo: o limite é {cfg.pipeline.max_group_images}.")
+        main, fast = self.models(req.main_model, req.fast_model)
         effort = cfg.llm.effort if req.effort is None else req.effort
         now = datetime.now()
         run = Run(
             id=f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}", comparison_id=comparison.id, created_at=now,
-            mode=cfg.execution.mode, prompt=req.prompt.strip(), pairing=req.pairing, main_model=main, fast_model=fast,
+            mode=cfg.execution.mode, prompt=req.prompt.strip(), pairing=req.pairing, group_size=req.group_size,
+            main_model=main, fast_model=fast,
             effort=effort, prompts_version=cfg.prompts.version,
         )  # fmt: skip
         with self._starting:  # dois cliques seguidos não viram duas análises pagas
@@ -71,9 +99,6 @@ class RunManager:
                 raise RunError("Esta comparação já tem uma análise em andamento.")
             self.store.save_run(run)
         self._cancel[run.id] = threading.Event()
-        threading.Thread(
-            target=self._work, args=(comparison, run.model_copy(deep=True), req), daemon=True, name=f"run-{run.id}"
-        ).start()
         return run
 
     def cancel(self, run_id: str) -> None:
@@ -81,17 +106,19 @@ class RunManager:
         if event := self._cancel.get(run_id):
             event.set()
 
-    def _validate_pairs(self, comparison: Comparison, pairs: list[PairSpec]) -> None:
+    def _validate_groups(self, comparison: Comparison, pairs: list[PairSpec]) -> None:
         ids = {i.id for i in comparison.images}
         if not pairs:
-            raise RunError("Forme ao menos um par de antes e depois.")
+            raise RunError("Forme ao menos um grupo com o antes e o depois.")
         if len(pairs) > self.cfg.pipeline.max_pairs:
-            raise RunError(f"São pares demais: o limite é {self.cfg.pipeline.max_pairs} por análise.")
+            raise RunError(f"São grupos demais: o limite é {self.cfg.pipeline.max_pairs} por análise.")
         for p in pairs:
-            if p.before not in ids or p.after not in ids:
-                raise RunError("Um dos pares cita uma imagem que não está nesta comparação.")
-            if p.before == p.after:
-                raise RunError("Um par precisa de duas imagens diferentes.")
+            if not ids.issuperset(p.images):
+                raise RunError("Um dos grupos cita uma imagem que não está nesta comparação.")
+            if len(set(p.images)) < len(p.images):
+                raise RunError("Um grupo não pode repetir a mesma imagem.")
+            if len(p.images) > self.cfg.pipeline.max_group_images:
+                raise RunError(f"São fotos demais num grupo: o limite é {self.cfg.pipeline.max_group_images}.")
 
     def _work(self, comparison: Comparison, run: Run, req: RunRequest) -> None:
         t0 = time.perf_counter()
@@ -124,3 +151,5 @@ class RunManager:
             save(run)
             self._cancel.pop(run.id, None)
             log.event("run_end", run=run.id, status=run.status, cost_usd=run.cost_usd, duration_s=run.duration_s)
+            for notify in self.on_end:
+                notify(run)

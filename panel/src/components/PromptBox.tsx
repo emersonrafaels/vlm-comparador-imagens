@@ -18,7 +18,7 @@ export function PromptBox({ value, onChange, presets, onSubmit }: { value: strin
       </div>
       <textarea id={id} value={value} onChange={(e) => onChange(e.target.value)} rows={4} maxLength={8000}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSubmit?.(); } }}
-        placeholder="Ex.: o que mudou na fachada entre as duas fotos? A pintura foi concluída?"
+        placeholder="Ex.: o que mudou na fachada entre as fotos? A pintura foi concluída?"
         className="w-full resize-y rounded-lg border border-line bg-sheet px-3 py-2 leading-relaxed outline-none focus:border-blueprint" />
       <p className="mt-0.5 text-[12px] text-muted">Escolha um pedido pronto e edite, ou escreva o seu. Ctrl + Enter analisa.</p>
     </div>

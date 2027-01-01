@@ -10,6 +10,8 @@ opencv-python-headless>=4.10   # alinhamento das fotos e mapa de diferenças
 pypdfium2>=4.30                # imagens dos PDFs, com a legenda; sem imagem embutida, desenha as páginas
 pypdf>=5                       # usado por libs/imaging e pela IARA no modo de PDF como texto
 
+openpyxl>=3.1                  # base de resultado do lote em Excel
+
 # provedores de LLM (instale os que a configuração usar)
 anthropic>=2.6
 # openai>=1.60                 # modelos "openai:..."

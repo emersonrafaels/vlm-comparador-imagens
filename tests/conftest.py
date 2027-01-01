@@ -7,7 +7,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 import comparador  # noqa: F401 — põe libs/ no caminho
-from comparador.settings import load_settings
+from comparador.settings import KEY_ENV_VAR, load_settings
 
 
 def scene(seed: int = 1, extra: tuple[int, int, int, int] | None = None, size=(900, 675)) -> Image.Image:
@@ -32,9 +32,10 @@ def jpeg(img: Image.Image, **kw) -> bytes:
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
-        monkeypatch.delenv(name, raising=False)
     c = load_settings("development").model_copy(deep=True)
+    # depois de carregar, que é quando as chaves de config/.secrets.toml vão para o ambiente
+    for name in {"ANTHROPIC_AUTH_TOKEN", *(v for names in KEY_ENV_VAR.values() for v in names)}:
+        monkeypatch.delenv(name, raising=False)
     c.execution.mode = "simulated"
     c.paths.data, c.paths.cache = str(tmp_path / "data"), str(tmp_path / "cache")
     return c

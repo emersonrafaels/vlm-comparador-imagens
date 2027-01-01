@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentação do Comparador de Imagens</title>
+<meta name="description" content="Como o Comparador de Imagens lê, compara e responde o que mudou entre fotos do mesmo lugar.">
+<link rel="icon" href="assets/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/estilo.css">
+<script src="assets/busca.js" defer></script>
+<script src="assets/docs.js" defer></script>
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="topo">
+<a class="marca" href="index.html"><img src="assets/icone.svg" alt="" width="34" height="34"><div>Comparador de Imagens<span>Documentação</span></div></a>
+<button class="abrir-busca" type="button" aria-label="Buscar na documentação" hidden><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5"/><path d="m11.5 11.5 4.5 4.5"/></svg><span>Buscar</span><kbd>/</kbd></button>
+<button class="abrir-menu" type="button" aria-label="Abrir as páginas" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
+</header>
+<nav class="paginas so-celular" aria-label="Páginas">
+<ul>
+<li><a href="index.html" aria-current="page">Início</a></li>
+<li><a href="produto.html">O produto</a></li>
+<li><a href="como-a-comparacao-funciona.html">Como a comparação funciona</a></li>
+<li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
+<li><a href="como-ler-o-resultado.html">Como ler o resultado</a></li>
+<li><a href="lote-e-base-em-excel.html">Lote e base em Excel</a></li>
+<li><a href="configuracao-e-operacao.html">Configuração e operação</a></li>
+</ul>
+</nav>
+<main id="conteudo">
+<div class="abertura">
+<div class="abertura-dentro">
+<div class="abertura-texto">
+<h1>Duas fotos do mesmo lugar. O que mudou?</h1>
+<p class="resumo">O Comparador recebe fotos do antes, do durante e do depois, ou um PDF com elas, e um pedido em texto. Um modelo de visão diz o que mudou, responde ao pedido e dá um parecer sobre o serviço.</p>
+<div class="mudancas">
+<h2>Veja cada mudança na foto</h2>
+<ul>
+<li><button type="button" aria-pressed="false" data-area="0.3411 0.5694 0.2745 0.3917">Ferrugem e riscos eliminados do gabinete<span>De ferrugem extensa e muitos riscos para superfície lisa.</span></button></li>
+<li><button type="button" aria-pressed="false" data-area="0.3684 0.6153 0.1896 0.1291">Adesivos retirados da porta<span>Havia um adesivo amarelo e um resto de papel branco.</span></button></li>
+<li><button type="button" aria-pressed="false" data-area="0.3518 0.0624 0.2629 0.1238">Letreiro superior renovado<span>De desbotado e riscado para verde uniforme, com texto nítido.</span></button></li>
+<li><button type="button" aria-pressed="false" data-area="0.4194 0.4648 0.0915 0.0705">Teclado com números legíveis<span>De encardido para limpo, com números e cores visíveis.</span></button></li>
+<li><button type="button" aria-pressed="false" data-area="0.3461 0.83 0.2629 0.056">Faixa branca da base refeita<span>De encardida, com ferrugem na borda, para limpa e contínua.</span></button></li>
+</ul>
+<p>5 das 10 mudanças que o modelo apontou neste grupo. As fotos são sintéticas, e o banco é fictício.</p>
+</div>
+</div>
+<div class="cortina">
+<div class="camada antes"><img src="imagens/cortina-antes.jpg" alt="Antes: caixa eletrônico desbotado, com ferrugem, riscos e adesivos na porta" width="1214" height="936" draggable="false"><span class="momento">Antes</span></div>
+<div class="camada depois"><img src="imagens/cortina-depois.jpg" alt="Depois: o mesmo caixa eletrônico com pintura verde uniforme, sem ferrugem nem adesivos" width="1214" height="936" draggable="false"><span class="momento">Depois</span></div>
+<div class="alvo" aria-hidden="true"></div>
+<input type="range" min="0" max="100" step="1" value="50" aria-label="Divisória entre o antes e o depois">
+<div class="divisoria" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m18 16-7 8 7 8M30 16l7 8-7 8"/></svg></div>
+</div>
+</div>
+</div>
+<div class="casa">
+<section>
+<h2 id="por-onde-comecar">Por onde começar</h2>
+<div>
+<ul class="duvidas">
+<li><a href="produto.html"><strong>Para que serve e como usar?</strong><span>O produto</span></a></li>
+<li><a href="como-a-comparacao-funciona.html"><strong>Como uma foto vira uma resposta?</strong><span>Como a comparação funciona</span></a></li>
+<li><a href="agentes-e-prompts.html"><strong>Como os agentes trabalham e como mexer nos prompts?</strong><span>Agentes e prompts</span></a></li>
+<li><a href="como-ler-o-resultado.html"><strong>O que significa cada parecer e cada aviso?</strong><span>Como ler o resultado</span></a></li>
+<li><a href="lote-e-base-em-excel.html"><strong>Como analisar muitos relatórios e mandar a base ao negócio?</strong><span>Lote e base em Excel</span></a></li>
+<li><a href="configuracao-e-operacao.html"><strong>Como configurar, estimar o custo e tratar falhas?</strong><span>Configuração e operação</span></a></li>
+</ul>
+<p>Para instalar e rodar, veja o <a href="../README.md">README do projeto</a>.</p>
+</div>
+</section>
+<section>
+<h2 id="o-funcionamento-em-cinco-passos">O funcionamento em cinco passos</h2>
+<div>
+<p class="legenda"><span>Programa, sem custo por uso</span><span class="modelo">Agente, chama o modelo</span></p>
+<ol class="passos">
+<li><strong>Leitura</strong><p>Extrai as fotos do PDF, com a legenda e a seção de cada uma.</p></li>
+<li><strong>Grupos</strong><p>Junta as fotos do mesmo lugar, do antes ao depois. Usa as legendas e, se não bastarem, um modelo.</p></li>
+<li><strong>Alinhamento</strong><p>Encaixa uma foto na outra e mede a diferença de pixels, sem modelo.</p></li>
+<li data-quem="modelo"><strong>Comparação</strong><p>O modelo principal analisa cada grupo em um pedido separado.</p></li>
+<li data-quem="modelo"><strong>Síntese</strong><p>Com mais de um grupo, o modelo rápido escreve a conclusão do conjunto.</p></li>
+</ol>
+</div>
+</section>
+<section>
+<h2 id="o-que-ter-em-mente">O que ter em mente</h2>
+<div>
+<p><strong>O resultado apoia a decisão de uma pessoa, não a substitui.</strong> O modelo pode errar, e por isso o produto sempre mostra a foto, a confiança e o que não deu para afirmar.</p>
+</div>
+</section>
+<section>
+<h2 id="sobre-esta-documentacao">Sobre esta documentação</h2>
+<div>
+<ul class="simples">
+<li>Descreve a versão de prompts <code>2026-12-v4</code>. A versão em uso está em <a href="../config/prompts.toml">config/prompts.toml</a>.</li>
+<li>As telas e os exemplos vêm de análises reais dos PDFs de <a href="../exemplos/README.md">exemplos/</a>, feitos com imagens sintéticas e um banco fictício.</li>
+<li>Os valores de limites e modelos são os padrões. Os vigentes estão em <a href="../config/settings.toml">config/settings.toml</a>.</li>
+<li>Depois de mudar um texto, rode <code>python docs/atualizar_busca.py</code> para atualizar a busca e conferir os links.</li>
+</ul>
+</div>
+</section>
+</div>
+</main>
+</body>
+</html>

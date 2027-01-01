@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuração e operação | Comparador de Imagens</title>
+<meta name="description" content="Ajustes, provedores, custo, falhas, dados e arquitetura.">
+<link rel="icon" href="assets/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/estilo.css">
+<script src="assets/busca.js" defer></script>
+<script src="assets/docs.js" defer></script>
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="topo">
+<a class="marca" href="index.html"><img src="assets/icone.svg" alt="" width="34" height="34"><div>Comparador de Imagens<span>Documentação</span></div></a>
+<button class="abrir-busca" type="button" aria-label="Buscar na documentação" hidden><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5"/><path d="m11.5 11.5 4.5 4.5"/></svg><span>Buscar</span><kbd>/</kbd></button>
+<button class="abrir-menu" type="button" aria-label="Abrir as páginas" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
+</header>
+<div class="quadro">
+<nav class="paginas" aria-label="Páginas">
+<ul>
+<li><a href="index.html">Início</a></li>
+<li><a href="produto.html">O produto</a></li>
+<li><a href="como-a-comparacao-funciona.html">Como a comparação funciona</a></li>
+<li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
+<li><a href="como-ler-o-resultado.html">Como ler o resultado</a></li>
+<li><a href="lote-e-base-em-excel.html">Lote e base em Excel</a></li>
+<li><a href="configuracao-e-operacao.html" aria-current="page">Configuração e operação</a></li>
+</ul>
+</nav>
+<aside class="nesta" aria-label="Nesta página" hidden></aside>
+<main class="texto" id="conteudo">
+<h1>Configuração e operação</h1>
+<h2 id="onde-se-configura">Onde se configura</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Arquivo</th>
+<th scope="col">Conteúdo</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="../config/settings.toml">config/settings.toml</a></td>
+<td>Modelos, limites, porta, provedores e preços</td>
+</tr>
+<tr>
+<td><a href="../config/prompts.toml">config/prompts.toml</a></td>
+<td>Instruções dos agentes e pedidos prontos</td>
+</tr>
+<tr>
+<td><code>config/.secrets.toml</code></td>
+<td>Chaves dos provedores. Fica fora do git</td>
+</tr>
+<tr>
+<td><code>config/settings.local.toml</code></td>
+<td>Ajustes só da sua máquina. Fica fora do git</td>
+</tr>
+</tbody></table>
+</div>
+<p>Toda mudança exige reiniciar o <code>main.py</code>. Variáveis de ambiente também valem, por exemplo <code>COMPARADOR_MODELS__MAIN=&quot;anthropic:claude-sonnet-5-6&quot;</code>.</p>
+<h3 id="os-ajustes-mais-usados">Os ajustes mais usados</h3>
+<div class="tabela larga">
+<table>
+<thead>
+<tr>
+<th scope="col">Chave</th>
+<th scope="col">Padrão</th>
+<th scope="col">Efeito</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>models.main</code></td>
+<td><code>claude-opus-5-6</code></td>
+<td>Modelo do agente comparador. O que mais pesa em qualidade e custo</td>
+</tr>
+<tr>
+<td><code>models.fast</code></td>
+<td><code>claude-sonnet-5-6</code></td>
+<td>Modelo dos agentes de grupos e de síntese</td>
+</tr>
+<tr>
+<td><code>llm.effort</code></td>
+<td><code>medium</code></td>
+<td>Quanto o modelo raciocina antes de responder. Mais esforço custa e demora mais</td>
+</tr>
+<tr>
+<td><code>pipeline.parallel_pairs</code></td>
+<td>3</td>
+<td>Grupos comparados ao mesmo tempo</td>
+</tr>
+<tr>
+<td><code>pipeline.parallel_pdfs</code></td>
+<td>2</td>
+<td>Relatórios do lote ao mesmo tempo</td>
+</tr>
+<tr>
+<td><code>pipeline.max_group_images</code></td>
+<td>6</td>
+<td>Fotos por grupo</td>
+</tr>
+</tbody></table>
+</div>
+<p>Num lote, as chamadas simultâneas são <code>parallel_pdfs × parallel_pairs</code>: 6 no padrão. Reduza se o provedor recusar por limite de uso.</p>
+<h2 id="provedores">Provedores</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Provedor</th>
+<th scope="col">Situação padrão</th>
+<th scope="col">Observação</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Anthropic</td>
+<td>Ativo</td>
+<td>O <code>claude-opus-5-6</code> exige retenção de dados de 30 dias. Com retenção zero, use <code>claude-opus-5-5</code></td>
+</tr>
+<tr>
+<td>IARA</td>
+<td>Ativo</td>
+<td>Usa as credenciais da aplicação. O esforço só vale para os modelos de raciocínio da OpenAI; os demais usam o próprio padrão</td>
+</tr>
+<tr>
+<td>OpenAI e Google</td>
+<td>Desativados</td>
+<td>Exigem chave, o pacote do provedor e <code>enabled = true</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>O produto <strong>nunca troca de provedor sozinho</strong>.</p>
+<h2 id="custo-e-tempo">Custo e tempo</h2>
+<p>O custo cresce com o número de grupos e de fotos. Referência medida em 31/12/2026, com o PDF de exemplo de 12 fotos em 4 grupos, modelos padrão e câmbio de R$&nbsp;5,40:</p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Chamada</th>
+<th scope="col">Tempo</th>
+<th scope="col">Custo</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Comparação de um grupo de 3 fotos</td>
+<td>22 a 47&nbsp;s</td>
+<td>R$&nbsp;0,42 a R$&nbsp;0,73</td>
+</tr>
+<tr>
+<td>Síntese</td>
+<td>9&nbsp;s</td>
+<td>R$&nbsp;0,19</td>
+</tr>
+<tr>
+<td><strong>Relatório completo</strong></td>
+<td><strong>95&nbsp;s</strong></td>
+<td><strong>R$&nbsp;2,34</strong></td>
+</tr>
+</tbody></table>
+</div>
+<p>É uma medição só: use como ordem de grandeza. Para estimar um lote, comece por 3 a 5 relatórios reais e veja o custo no topo da tela do lote.</p>
+<p>O valor mostrado é calculado com a tabela de preços do <code>settings.toml</code>, e a fatura do provedor é a que vale. Na IARA, os preços são apenas referência.</p>
+<p><strong>Respostas gravadas.</strong> Um pedido idêntico (mesmas fotos, texto, instruções, modelo e esforço) devolve a resposta guardada em disco, sem custo. <em>Analisar de novo</em> sem mudar nada ignora essa cópia e chama o modelo outra vez.</p>
+<h2 id="falhas-de-chamada">Falhas de chamada</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Falha</th>
+<th scope="col">O que o programa faz</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Rede, sobrecarga ou limite de uso</td>
+<td>Tenta de novo, até 3 vezes</td>
+</tr>
+<tr>
+<td>Limite de uso na IARA</td>
+<td>Segura as chamadas daquele modelo e espera a cota voltar, por até 5 minutos</td>
+</tr>
+<tr>
+<td>Falha persistente, recusa ou resposta fora do formato</td>
+<td>Tenta o modelo de contingência, <strong>só se for do mesmo provedor</strong></td>
+</tr>
+<tr>
+<td>Resposta cortada por tamanho</td>
+<td>Repete com o dobro do limite, até 64 mil tokens</td>
+</tr>
+<tr>
+<td>Chamada travada</td>
+<td>Desiste após um prazo proporcional ao número de fotos</td>
+</tr>
+</tbody></table>
+</div>
+<p>A contingência vem configurada apenas para a Anthropic. Com outro provedor, a falha aparece no grupo, e basta repetir.</p>
+<h2 id="dados-e-seguranca">Dados e segurança</h2>
+<p><strong>O que sai da máquina</strong> para o provedor escolhido:</p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Agente</th>
+<th scope="col">Recebe</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>De grupos</td>
+<td>Miniaturas, nomes dos arquivos, seções e legendas do PDF, e o pedido</td>
+</tr>
+<tr>
+<td>Comparador</td>
+<td>As fotos do grupo, data da foto, seção, legenda, nome do local e o pedido</td>
+</tr>
+<tr>
+<td>De síntese</td>
+<td>Só texto: os resultados dos grupos e o pedido</td>
+</tr>
+</tbody></table>
+</div>
+<ul>
+<li>As fotos enviadas ao modelo são cópias <strong>sem EXIF</strong>, portanto sem localização de GPS. O texto visível na foto ou na legenda vai junto.</li>
+<li>O PDF original não é enviado.</li>
+</ul>
+<p><strong>O que fica na máquina:</strong></p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Local</th>
+<th scope="col">Conteúdo</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>data/</code></td>
+<td>Arquivos originais, fotos e banco SQLite com as análises</td>
+</tr>
+<tr>
+<td><code>.cache/llm/</code></td>
+<td>Respostas do modelo, em texto</td>
+</tr>
+<tr>
+<td><code>output/logs/</code></td>
+<td>Registro de execução</td>
+</tr>
+<tr>
+<td><code>output/lotes/</code></td>
+<td>Planilhas geradas pelo terminal</td>
+</tr>
+</tbody></table>
+</div>
+<p>Apagar uma comparação no painel remove os arquivos e as análises dela de <code>data/</code>. As respostas em <code>.cache/llm/</code> e as planilhas já geradas continuam até serem apagadas à mão.</p>
+<blockquote>
+<p><strong>O painel não tem login.</strong> Por padrão, só responde na própria máquina (<code>127.0.0.1</code>). Não abra para a rede sem uma proteção na frente.</p>
+</blockquote>
+<h2 id="modo-simulado">Modo simulado</h2>
+<p><code>python main.py --simulated</code> abre o painel sem chamar modelo e sem custo. As marcações vêm da diferença de pixels, e os textos são de demonstração. Serve para conhecer a tela e testar o programa, nunca para avaliar resultados.</p>
+<h2 id="arquitetura">Arquitetura</h2>
+<figure>
+<div class="desenho">
+<svg viewBox="0 0 880 400" role="img" aria-labelledby="arq-titulo arq-descricao">
+<title id="arq-titulo">Arquitetura do Comparador</title>
+<desc id="arq-descricao">O painel React fala com a API FastAPI, que aciona as análises e os lotes. O terminal aciona as análises direto. As análises usam a leitura de fotos e PDF, o alinhamento, a gravação em SQLite e arquivos e o gateway de modelos. Só o gateway sai da máquina, para o provedor do modelo.</desc>
+<defs><marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="seta" d="M0 0 10 5 0 10z"/></marker></defs>
+<rect class="maquina" x="0" y="0" width="696" height="400" rx="12"/>
+<text class="nota lugar" x="20" y="30">Na sua máquina</text>
+<text class="nota" x="798" y="30">Fora dela</text>
+<path marker-start="url(#seta)" marker-end="url(#seta)" d="M140 114h40"/>
+<path marker-end="url(#seta)" d="M286 114h44"/>
+<path marker-end="url(#seta)" d="M140 290h190"/>
+<path marker-end="url(#seta)" d="M462 82h34"/>
+<path marker-end="url(#seta)" d="M462 162h34"/>
+<path marker-end="url(#seta)" d="M462 242h34"/>
+<path marker-end="url(#seta)" d="M462 322h34"/>
+<path marker-start="url(#seta)" marker-end="url(#seta)" d="M676 322h54"/>
+<rect class="caixa" x="20" y="88" width="120" height="52" rx="7"/><text x="80" y="119">Painel React</text>
+<rect class="caixa" x="180" y="88" width="106" height="52" rx="7"/><text x="233" y="119">API FastAPI</text>
+<rect class="caixa" x="20" y="264" width="120" height="52" rx="7"/><text x="80" y="295">Terminal</text>
+<rect class="caixa centro" x="330" y="56" width="132" height="292" rx="7"/><text class="claro" x="396" y="207">Análises e lotes</text>
+<rect class="caixa" x="496" y="56" width="180" height="52" rx="7"/><text x="586" y="87">Leitura de fotos e PDF</text>
+<rect class="caixa" x="496" y="136" width="180" height="52" rx="7"/><text x="586" y="167">Alinhamento (OpenCV)</text>
+<rect class="caixa" x="496" y="216" width="180" height="52" rx="7"/><text x="586" y="247">SQLite e arquivos</text>
+<rect class="caixa" x="496" y="296" width="180" height="52" rx="7"/><text x="586" y="327">Gateway de modelos</text>
+<rect class="caixa" x="730" y="296" width="136" height="52" rx="7"/><text x="798" y="327">Provedor</text>
+</svg>
+</div>
+<figcaption>Só o gateway de modelos fala com o provedor. O resto roda na máquina.</figcaption>
+</figure>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Arquivo</th>
+<th scope="col">Responsabilidade</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="../comparador/ingest.py">comparador/ingest.py</a></td>
+<td>Lê os arquivos, reconhece momento e local, agrupa por legenda</td>
+</tr>
+<tr>
+<td><a href="../comparador/alignment.py">comparador/alignment.py</a></td>
+<td>Encaixa as fotos e mede a diferença de pixels</td>
+</tr>
+<tr>
+<td><a href="../comparador/analysis.py">comparador/analysis.py</a></td>
+<td>Conduz as etapas e monta os pedidos aos agentes</td>
+</tr>
+<tr>
+<td><a href="../comparador/llm_schemas.py">comparador/llm_schemas.py</a></td>
+<td>Formato das respostas do modelo</td>
+</tr>
+<tr>
+<td><a href="../comparador/llm.py">comparador/llm.py</a></td>
+<td>Chamada, prazo, repetição e custo</td>
+</tr>
+<tr>
+<td><a href="../comparador/runs.py">comparador/runs.py</a></td>
+<td>Análises em segundo plano</td>
+</tr>
+<tr>
+<td><a href="../comparador/batch.py">comparador/batch.py</a> e <a href="../comparador/spreadsheet.py">spreadsheet.py</a></td>
+<td>Lote e base em Excel</td>
+</tr>
+<tr>
+<td><a href="../comparador/store.py">comparador/store.py</a></td>
+<td>Gravação</td>
+</tr>
+<tr>
+<td><a href="../libs/llm_gateway/README.md">libs/llm_gateway</a></td>
+<td>Comunicação com cada provedor</td>
+</tr>
+</tbody></table>
+</div>
+<p>No código e na API, um grupo se chama <code>pair</code>, mesmo com três ou mais fotos.</p>
+<h3 id="api">API</h3>
+<div class="tabela larga">
+<table>
+<thead>
+<tr>
+<th scope="col">Método e caminho</th>
+<th scope="col">Uso</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>POST /api/comparisons</code></td>
+<td>Envia fotos ou PDF</td>
+</tr>
+<tr>
+<td><code>GET /api/comparisons</code>, <code>GET /api/comparisons/{id}</code></td>
+<td>Lista e detalhe</td>
+</tr>
+<tr>
+<td><code>DELETE /api/comparisons/{id}</code></td>
+<td>Apaga a comparação</td>
+</tr>
+<tr>
+<td><code>POST /api/comparisons/{id}/runs</code></td>
+<td>Inicia uma análise</td>
+</tr>
+<tr>
+<td><code>GET /api/runs/{id}</code>, <code>POST /api/runs/{id}/cancel</code></td>
+<td>Andamento, resultado e parada</td>
+</tr>
+<tr>
+<td><code>POST /api/batches</code>, <code>POST /api/batches/{id}/files</code></td>
+<td>Cria o lote e envia um arquivo por vez</td>
+</tr>
+<tr>
+<td><code>POST /api/batches/{id}/start</code>, <code>/retry</code>, <code>/cancel</code></td>
+<td>Inicia ou continua, repete falhas e para</td>
+</tr>
+<tr>
+<td><code>GET /api/batches</code>, <code>GET /api/batches/{id}</code></td>
+<td>Lista e detalhe dos lotes</td>
+</tr>
+<tr>
+<td><code>DELETE /api/batches/{id}</code></td>
+<td>Apaga o lote e as comparações dele</td>
+</tr>
+<tr>
+<td><code>GET /api/batches/{id}/results.xlsx</code></td>
+<td>Baixa a base</td>
+</tr>
+<tr>
+<td><code>GET /api/metrics</code>, <code>GET /api/config</code></td>
+<td>Números da Operação e configuração do painel</td>
+</tr>
+</tbody></table>
+</div>
+<p>Com o servidor no ar, a documentação interativa fica em <code>http://localhost:8010/docs</code>.</p>
+<h2 id="testes">Testes</h2>
+<div class="codigo"><pre tabindex="0"><code>pytest
+ruff check .
+</code></pre></div>
+<p>Os testes não chamam modelo. A qualidade das respostas se mede com o lote de avaliação, descrito em <a href="agentes-e-prompts.html#como-mudar-um-prompt-com-seguranca">Agentes e prompts</a>.</p>
+<nav class="seguir" aria-label="Continuar a leitura">
+<a href="lote-e-base-em-excel.html"><span>Página anterior</span>Lote e base em Excel</a>
+</nav>
+</main>
+</div>
+</body>
+</html>

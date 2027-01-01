@@ -14,8 +14,8 @@ mode = "api"               # "api" chama o provedor; "simulated" responde sem mo
 [default.models]
 # Formato "provedor:modelo". Provedores prontos: anthropic, openai, google e iara (IARA GenAI, dentro do Itaú).
 # claude-opus-5-6 exige retenção de dados de 30 dias; em organização com retenção zero, use claude-opus-5-5.
-main = "anthropic:claude-opus-5-6"     # comparação de cada par de imagens
-fast = "anthropic:claude-sonnet-5-6"   # formação dos pares e síntese final
+main = "anthropic:claude-opus-5-6"     # comparação de cada grupo de imagens
+fast = "anthropic:claude-sonnet-5-6"   # formação dos grupos e síntese final
 
 [default.models.fallback]
 # usado se o modelo do papel falhar por erro transitório, recusa ou resposta fora do formato (só no mesmo provedor)
@@ -25,7 +25,7 @@ fast = "anthropic:claude-sonnet-5"
 [default.llm]
 default_provider = "anthropic"
 max_tokens = 16000
-effort = "medium"          # vazio = padrão do modelo; ou low | medium | high | xhigh | max
+effort = "medium"          # vazio = padrão do modelo; ou low | medium | high | xhigh | max. Na IARA só vale para GPT-5 em diante e o3
 timeout_s = 300
 max_retries = 3
 # tempo limite de cada chamada: base + por imagem + por mil tokens de resposta, entre o mínimo e o máximo
@@ -37,12 +37,15 @@ timeout_max_s = 600
 use_disk_cache = true      # não paga duas vezes pela mesma requisição ("Analisar de novo" ignora o cache)
 
 [default.pipeline]
-parallel_pairs = 3         # pares comparados ao mesmo tempo
+parallel_pairs = 3         # grupos comparados ao mesmo tempo
 max_images = 40            # imagens por comparação (somando as extraídas dos PDFs)
-max_pairs = 20             # pares por análise
+max_pairs = 20             # grupos por análise
+max_group_images = 6       # fotos por grupo: o antes, os durantes e o depois. Cada uma aumenta o custo do pedido
 max_file_mb = 50           # por arquivo enviado
 max_pdf_pages = 100
-pairing_image_side = 768   # lado maior das miniaturas enviadas ao modelo para formar os pares
+parallel_pdfs = 2          # relatórios do lote ao mesmo tempo. Chamadas simultâneas = parallel_pdfs x parallel_pairs: baixe se a cota estourar
+max_batch_files = 200      # relatórios por lote (cada PDF ou pasta de fotos conta como um)
+pairing_image_side = 768   # lado maior das miniaturas enviadas ao modelo para formar os grupos
 
 [default.paths]
 data = "data"

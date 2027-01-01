@@ -1,21 +1,25 @@
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { SectionToggle, useSection } from "./Section";
 import { Tooltip } from "./Tooltip";
 
-/** Cartão de seção com título, ajuda opcional, subtítulo e ação à direita. */
-export function Card({ title, sub, help, aside, tour, id, children, className = "" }: {
+/** Cartão de seção que recolhe e expande, com título, ajuda opcional, subtítulo e ação à direita. */
+export function Card({ section: name, title, sub, help, aside, tour, id, children, className = "" }: {
+  /** nome da seção, com que a escolha de recolher é lembrada */
+  section: string;
   title: ReactNode; sub?: ReactNode; help?: ReactNode; aside?: ReactNode; tour?: string; id?: string; children: ReactNode; className?: string;
 }) {
+  const section = useSection(name);
   return (
-    <section id={id} data-tour={tour} className={`scroll-mt-16 rounded-xl border border-line bg-sheet p-5 ${className}`}>
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+    <section id={id} data-tour={tour} className={`scroll-mt-16 rounded-xl border border-line bg-sheet px-5 ${section.open ? "py-5" : "self-start py-3.5"} ${className}`}>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-1.5 font-semibold">{title}{help}</h3>
-          {sub && <p className="text-[13px] text-muted">{sub}</p>}
+          <h3 className="flex items-center gap-1.5 font-semibold"><SectionToggle section={section}>{title}</SectionToggle>{help}</h3>
+          {sub && section.open && <p className="text-[13px] text-muted">{sub}</p>}
         </div>
         {aside}
       </div>
-      {children}
+      <div {...section.body} className="mt-3">{children}</div>
     </section>
   );
 }

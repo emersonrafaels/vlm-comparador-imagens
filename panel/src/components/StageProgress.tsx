@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import type { Run } from "../api";
 import { STAGES } from "../format";
 
-/** Etapas da análise: pares → alinhamento → comparação → síntese (só com mais de um par). */
+/** Etapas da análise: grupos → alinhamento → comparação → síntese (só com mais de um grupo). */
 export function StageProgress({ run }: { run: Run }) {
   const stages = STAGES.filter((s) => s.id !== "synthesis" || run.pairs.length !== 1);
   const at = stages.findIndex((s) => s.id === run.stage);

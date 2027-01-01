@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Blend, Compass, Crosshair, FileDown, FileText, Flame, Images, ListChecks, MessageSquareText, RotateCcw, ScanSearch, Sparkles, SquareSplitHorizontal, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, Blend, Compass, FileSpreadsheet, FolderOpen, Crosshair, FileDown, FileText, Flame, Images, ListChecks, MessageSquareText, RotateCcw, ScanSearch, Sparkles, SquareSplitHorizontal, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { versionLabel } from "../version";
 
@@ -10,17 +10,17 @@ const markDone = () => { try { localStorage.setItem(DONE_KEY, "1"); } catch { /*
 interface Slide { icon: LucideIcon; tone: string; title: string; text: ReactNode; points: { icon: LucideIcon; text: ReactNode }[] }
 export const SLIDES: Slide[] = [
   {
-    icon: ScanSearch, tone: "#2450b8", title: "O que mudou entre duas imagens",
-    text: "Envie um antes e um depois, diga o que quer saber e um modelo de visão aponta as mudanças, uma a uma.",
+    icon: ScanSearch, tone: "#2450b8", title: "O que mudou entre as imagens",
+    text: "Envie o antes, o depois e, se houver, as fotos do durante. Diga o que quer saber e um modelo de visão aponta as mudanças, uma a uma.",
     points: [
-      { icon: Images, text: <>Duas imagens soltas, com o <b>antes</b> e o <b>depois</b></> },
+      { icon: Images, text: <>De duas a seis fotos soltas do mesmo lugar: <b>antes</b>, <b>durante</b> e <b>depois</b></> },
       { icon: FileText, text: <>Um <b>PDF</b>: as fotos são extraídas com a legenda e a página</> },
-      { icon: Sparkles, text: <>Com várias fotos, os pares são formados <b>sozinhos</b>, em sequência ou à mão</> },
+      { icon: Sparkles, text: <>Num relatório com vários locais, as fotos são agrupadas <b>sozinhas</b>, em sequência ou à mão</> },
     ],
   },
   {
     icon: SquareSplitHorizontal, tone: "#5b3a9e", title: "Compare com os próprios olhos",
-    text: "O resultado abre num comparador visual. Quando as fotos têm ângulos parecidos, o depois é ajustado ao enquadramento do antes.",
+    text: "O resultado abre num comparador visual. Quando as fotos têm ângulos parecidos, uma é ajustada ao enquadramento da outra.",
     points: [
       { icon: Blend, text: <>Lado a lado, <b>cortina</b>, sobreposição e alternância, com zoom</> },
       { icon: Flame, text: <><b>Mapa de diferenças</b>: pinta os pontos em que os pixels mudaram</> },
@@ -32,8 +32,17 @@ export const SLIDES: Slide[] = [
     text: "Cada pedido vira uma análise no histórico da comparação. O modelo pode errar: confira as imagens antes de decidir.",
     points: [
       { icon: ListChecks, text: <>Mudanças separadas do que é só <b>ângulo ou luz</b>, com relevância e confiança</> },
-      { icon: RotateCcw, text: <>Faça <b>outra pergunta</b> ou troque de modelo sem enviar os arquivos de novo</> },
+      { icon: RotateCcw, text: <><b>Analisar de novo</b>: mude o pedido, os grupos ou o modelo sem reenviar os arquivos</> },
       { icon: FileDown, text: <>Exporte em <b>PDF, HTML ou JSON</b>, com as fotos marcadas</> },
+    ],
+  },
+  {
+    icon: FolderOpen, tone: "#0f6f7c", title: "Vários relatórios de uma vez",
+    text: "Na seção Lote, escolha vários PDFs e fotos, ou uma pasta inteira. Tudo é analisado com o mesmo pedido, e você acompanha o andamento.",
+    points: [
+      { icon: ListChecks, text: <>Um parecer por relatório: <b>executado, parcial, não executado</b> ou não dá para confirmar</> },
+      { icon: RotateCcw, text: <>Pare, continue e repita só o que falhou, sem perder o que está pronto</> },
+      { icon: FileSpreadsheet, text: <>Baixe a <b>base em Excel</b> para enviar a quem não usa o painel</> },
     ],
   },
 ];

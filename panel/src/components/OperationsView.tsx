@@ -5,6 +5,7 @@ import { brl, brl4, LEVEL, LEVELS, modelName, pct, plural, secs, TASK_LABELS, wh
 import { LevelBadge } from "./ResultTab";
 import { InfoBox } from "./ui/InfoBox";
 import { Card, Kpi, Meter, ago } from "./ui/Panel";
+import { SectionToggle, ToggleAll, useSection } from "./ui/Section";
 import { InfoTip, Tooltip } from "./ui/Tooltip";
 
 const PAGE = 10;
@@ -20,6 +21,7 @@ export function OperationsView({ openRun }: { openRun: (comparison: string, run:
     try { setM(await api.metrics()); setUpdated(new Date()); setError(""); } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  const totals = useSection("op-totais");
 
   if (!m) return <div className="flex h-full items-center justify-center gap-3 text-muted">{error ? <><AlertTriangle className="text-bad" />{error}<button type="button" onClick={load} className="rounded-lg border border-line bg-sheet px-3 py-1.5 text-sm">Tentar de novo</button></> : <Loader2 className="animate-spin" />}</div>;
   const unpriced = m.tasks.some((t) => !t.priced);
@@ -27,15 +29,18 @@ export function OperationsView({ openRun }: { openRun: (comparison: string, run:
     <div className="mx-auto max-w-[1180px] space-y-5 px-6 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h2 className="largo text-[28px] font-bold">Operação</h2><p className="text-sm text-muted">Tudo o que está gravado nesta instalação. O modo simulado entra no volume, mas não no custo nem no tempo.</p></div>
-        <div className="flex items-center gap-3 text-sm">{updated && <span className="text-muted">Atualizado {ago(updated)}</span>}
+        <div className="flex flex-wrap items-center gap-3 text-sm"><ToggleAll />{updated && <span className="text-muted">Atualizado {ago(updated)}</span>}
           <button type="button" onClick={load} disabled={loading} className="flex items-center gap-1.5 rounded-lg border border-line bg-sheet px-3 py-1.5 font-medium hover:bg-paper disabled:opacity-60"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Atualizar</button></div>
       </div>
       {error && <p className="text-sm text-bad">{error}</p>}
-      <section data-tour="ops-kpis" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="Análises" value={m.runs.toLocaleString("pt-BR")} sub={`${plural(m.comparisons, "comparação", "comparações")} · ${plural(m.pairs, "par", "pares")}`} />
-        <Kpi label="Mudanças encontradas" value={m.changes.toLocaleString("pt-BR")} sub={m.pairs ? `${(m.changes / m.pairs).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} por par, em média` : undefined} />
+      <section data-tour="ops-kpis">
+        <h3 className="flex font-semibold"><SectionToggle section={totals}>Totais</SectionToggle></h3>
+        <div {...totals.body} className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="Análises" value={m.runs.toLocaleString("pt-BR")} sub={`${plural(m.comparisons, "comparação", "comparações")} · ${plural(m.pairs, "grupo")}`} />
+        <Kpi label="Mudanças encontradas" value={m.changes.toLocaleString("pt-BR")} sub={m.pairs ? `${(m.changes / m.pairs).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} por grupo, em média` : undefined} />
         <Kpi label="Custo com a API" value={brl(m.cost_brl)} sub={unpriced ? "incompleto: há modelo sem preço cadastrado" : `US$ ${m.cost_usd.toFixed(4)}`} />
         <Kpi label="Tempo típico por análise" value={secs(m.median_run_s)} sub="mediana das concluídas" help={<InfoTip text="Metade das análises concluídas no modo API leva menos do que isso." />} />
+        </div>
       </section>
       {m.failed_runs > 0 && <InfoBox tone="warn" title={plural(m.failed_runs, "análise terminou com erro", "análises terminaram com erro")}>Abra a análise na lista abaixo para ver o motivo.</InfoBox>}
       <section className="grid gap-5 lg:grid-cols-3">
@@ -55,7 +60,7 @@ function Daily({ days, metric }: { days: Metrics["by_day"]; metric: "n" | "cost_
   const total = data.reduce((s, d) => s + d[metric], 0);
   const day = (s: string) => new Date(`${s}T12:00:00`).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
   return (
-    <Card title={metric === "n" ? "Análises por dia" : "Custo por dia"} sub={data.length ? `${data.length > 1 ? `Últimos ${data.length} dias` : "1 dia"} com atividade · total ${metric === "n" ? total : brl4(total)}` : undefined}>
+    <Card section={metric === "n" ? "op-dias" : "op-custos"} title={metric === "n" ? "Análises por dia" : "Custo por dia"} sub={data.length ? `${data.length > 1 ? `Últimos ${data.length} dias` : "1 dia"} com atividade · total ${metric === "n" ? total : brl4(total)}` : undefined}>
       {data.length ? (
         <div className="flex h-36 items-end gap-1 border-b border-line">
           {data.map((d) => (
@@ -76,8 +81,8 @@ function Daily({ days, metric }: { days: Metrics["by_day"]; metric: "n" | "cost_
 function Levels({ m }: { m: Metrics }) {
   const total = LEVELS.reduce((s, l) => s + m.levels[l], 0);
   return (
-    <Card title="Tamanho das mudanças" help={<InfoTip term="level" />} sub={total ? plural(total, "par analisado", "pares analisados") : undefined}>
-      {total ? <ul className="space-y-2.5 text-sm">{LEVELS.map((l: ChangeLevel) => <li key={l}><div className="mb-1 flex justify-between"><span>{LEVEL[l].label}</span><span className="tabular-nums"><b>{m.levels[l]}</b> <span className="text-muted">{pct(m.levels[l] / total)}</span></span></div><Meter value={m.levels[l]} max={total} color={LEVEL[l].mark} /></li>)}</ul> : <p className="text-sm text-muted">Nenhum par analisado ainda.</p>}
+    <Card section="op-niveis" title="Tamanho das mudanças" help={<InfoTip term="level" />} sub={total ? plural(total, "grupo analisado", "grupos analisados") : undefined}>
+      {total ? <ul className="space-y-2.5 text-sm">{LEVELS.map((l: ChangeLevel) => <li key={l}><div className="mb-1 flex justify-between"><span>{LEVEL[l].label}</span><span className="tabular-nums"><b>{m.levels[l]}</b> <span className="text-muted">{pct(m.levels[l] / total)}</span></span></div><Meter value={m.levels[l]} max={total} color={LEVEL[l].mark} /></li>)}</ul> : <p className="text-sm text-muted">Nenhum grupo analisado ainda.</p>}
     </Card>
   );
 }
@@ -87,7 +92,7 @@ function Tasks({ m }: { m: Metrics }) {
   const total = rows.reduce((s, t) => s + t.cost_usd, 0) || 1;
   const th = "px-3 py-2 text-right font-medium";
   return (
-    <Card tour="ops-tasks" title="Chamadas ao modelo por tarefa" sub="Só chamadas reais à API.">
+    <Card section="op-tarefas" tour="ops-tasks" title="Chamadas ao modelo por tarefa" sub="Só chamadas reais à API.">
       {rows.length ? (
         <div className="-mx-5 overflow-x-auto"><table className="w-full min-w-[780px] text-sm">
           <thead className="text-left text-[13px] text-muted"><tr><th className="px-5 py-2 font-medium">Tarefa</th><th className="px-3 py-2 font-medium">Modelo</th><th className={th}>Chamadas</th><th className={th}>Tempo típico</th><th className={th}>Maior tempo</th><th className={th}>Tokens (entrada / saída)</th><th className={th}>Custo</th><th className="w-32 px-5 py-2 font-medium">% do custo</th></tr></thead>
@@ -111,7 +116,7 @@ function Recent({ m, openRun }: { m: Metrics; openRun: (comparison: string, run:
   const [shown, setShown] = useState(PAGE);
   const list = m.recent.filter((r) => filter === "all" || (filter === "error" ? r.status === "error" : r.mode === filter));
   return (
-    <Card tour="ops-runs" title="Análises recentes" sub="Clique para abrir o resultado."
+    <Card section="op-recentes" tour="ops-runs" title="Análises recentes" sub="Clique para abrir o resultado."
       aside={<div className="flex rounded-lg bg-paper p-0.5 text-sm">{([["all", "Todas"], ["api", "API"], ["simulated", "Simuladas"], ["error", "Com erro"]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => { setFilter(k); setShown(PAGE); }} className={`rounded-md px-2.5 py-1 ${filter === k ? "bg-sheet font-semibold shadow-sm" : "text-muted hover:text-ink"}`}>{l}</button>)}</div>}>
       {!list.length ? <p className="text-sm text-muted">Nenhuma análise aqui.</p> : (
         <ul className="-mx-5 divide-y divide-line/70 border-t border-line/70">{list.slice(0, shown).map((r) => (

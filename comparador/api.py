@@ -4,6 +4,8 @@ GET    /api/config
 GET    /api/comparisons · POST /api/comparisons (arquivos) · GET|DELETE /api/comparisons/{id}
 GET    /api/comparisons/{id}/files/{images|pairs|original}/{nome}
 POST   /api/comparisons/{id}/runs · GET /api/runs/{id} · POST /api/runs/{id}/cancel
+GET    /api/batches · POST /api/batches · GET|DELETE /api/batches/{id} · POST /api/batches/{id}/files (um arquivo)
+POST   /api/batches/{id}/{start|retry|cancel} · GET /api/batches/{id}/results.xlsx
 GET    /api/metrics
 """
 
@@ -14,21 +16,30 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import quote
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from llm_gateway import split_model
 from pydantic import BaseModel
 
-from .ingest import IngestError, ingest
-from .models import Comparison, ComparisonDetail, ComparisonSummary, Run
+from . import spreadsheet
+from .batch import BatchError, BatchManager, BatchRequest, summarize_batch
+from .ingest import IngestError, ingest, safe_name
+from .models import Batch, BatchItem, BatchSummary, Comparison, ComparisonDetail, ComparisonSummary, Run
 from .runs import RunError, RunManager, RunRequest
 from .settings import KEY_ENV_VAR, ROOT, Preset, Settings, has_credentials
 from .store import Store
 
 DIST = ROOT / "panel" / "dist"
+
+
+def code_time() -> float:
+    """Quando o código do servidor mudou pela última vez."""
+    folders = ROOT / "comparador", ROOT / "libs"
+    return max((f.stat().st_mtime for d in folders for f in d.rglob("*.py")), default=0)
 
 
 class ProviderChoice(BaseModel):
@@ -53,8 +64,10 @@ class ModelOption(BaseModel):
 class Limits(BaseModel):
     max_images: int
     max_pairs: int
+    max_group_images: int
     max_file_mb: int
     max_pdf_pages: int
+    max_batch_files: int
 
 
 class AppSettings(BaseModel):
@@ -62,6 +75,7 @@ class AppSettings(BaseModel):
 
     environment: str
     version: str
+    outdated: bool  # o código mudou depois que o servidor subiu: falta reiniciar
     mode: Literal["api", "simulated"]
     api_available: bool
     main_model: str
@@ -132,8 +146,10 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
     """Aplicação pronta para o uvicorn; `manager` só é passado nos testes."""
     app = FastAPI(title="Comparador de Imagens", version=cfg.version)
     manager = manager or RunManager(cfg, Store(cfg.data_dir))
-    store = manager.store
+    store, loaded = manager.store, code_time()
     store.close_interrupted()
+    batches = BatchManager(manager)
+    batches.close_interrupted()
 
     def get(comparison_id: str) -> Comparison:
         c = store.comparison(comparison_id)
@@ -145,7 +161,7 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
     def config() -> AppSettings:
         choices, p = provider_choices(cfg), cfg.pipeline
         return AppSettings(
-            environment=cfg.environment, version=cfg.version, mode=cfg.execution.mode,
+            environment=cfg.environment, version=cfg.version, outdated=code_time() > loaded, mode=cfg.execution.mode,
             api_available=any(c.available for c in choices), main_model=cfg.full_model(cfg.models.main),
             fast_model=cfg.full_model(cfg.models.fast), effort=cfg.llm.effort, notice=cfg.panel.notice,
             prompts_version=cfg.prompts.version, usd_brl_rate=cfg.costs.usd_brl_rate, presets=cfg.presets,
@@ -197,10 +213,7 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
 
     @app.delete("/api/comparisons/{cid}", status_code=204)
     def delete(cid: str) -> None:
-        get(cid)
-        for run in store.runs(cid):
-            manager.cancel(run.id)
-        store.delete(cid)
+        batches.drop_comparison(get(cid))
 
     @app.get("/api/comparisons/{cid}/files/{kind}/{name}")
     def file(cid: str, kind: Literal["images", "pairs", "original"], name: str) -> FileResponse:
@@ -231,6 +244,70 @@ def create_app(cfg: Settings, manager: RunManager | None = None) -> FastAPI:
     @app.post("/api/runs/{run_id}/cancel", status_code=202)
     def cancel(run_id: str) -> None:
         manager.cancel(run_id)
+
+    # ------------------------------------------------------------------ lotes
+    def batch(batch_id: str) -> Batch:
+        b = store.batch(batch_id)
+        if b is None:
+            raise HTTPException(404, "Lote não encontrado.")
+        return b
+
+    @app.get("/api/batches")
+    def list_batches() -> list[BatchSummary]:
+        batches.close_interrupted()
+        return [summarize_batch(b) for b in store.batches()]
+
+    @app.post("/api/batches")
+    def create_batch(request: BatchRequest) -> Batch:
+        """Abre o lote; depois vêm os PDFs e as fotos (um por requisição) e o início."""
+        try:
+            return batches.create(request)
+        except BatchError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/batches/{batch_id}/files")
+    async def add_batch_file(batch_id: str, file: Annotated[UploadFile, File()], path: Annotated[str, Form()] = "") -> BatchItem:
+        batch(batch_id)
+        data = await file.read(cfg.pipeline.max_file_mb * 1024 * 1024 + 1)
+        try:
+            return await run_in_threadpool(batches.add_file, batch_id, path or file.filename or "arquivo", data)
+        except BatchError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/batches/{batch_id}/{action}")
+    def run_batch(batch_id: str, action: Literal["start", "retry", "cancel"]) -> Batch:
+        """start: começa ou continua a fila; retry: também refaz o que falhou; cancel: para depois dos PDFs em análise."""
+        batch(batch_id)
+        try:
+            if action == "cancel":
+                batches.cancel(batch_id)
+            else:
+                batches.start(batch_id, retry=action == "retry")
+        except BatchError as e:
+            raise HTTPException(409, str(e)) from e
+        return batch(batch_id)
+
+    @app.get("/api/batches/{batch_id}")
+    def get_batch(batch_id: str) -> Batch:
+        batches.close_interrupted()
+        return batch(batch_id)
+
+    @app.delete("/api/batches/{batch_id}", status_code=204)
+    def delete_batch(batch_id: str) -> None:
+        batch(batch_id)
+        batches.delete(batch_id)
+
+    @app.get("/api/batches/{batch_id}/results.xlsx")
+    def batch_results(batch_id: str) -> Response:
+        b = batch(batch_id)
+        try:
+            content = spreadsheet.build(b, store)
+        except ImportError as e:
+            raise HTTPException(501, "Falta o pacote openpyxl no servidor: rode pip install -r requirements.txt.") from e
+        name = quote(f"base_{safe_name(b.title.replace('/', '-'), set())}.xlsx")
+        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"}
+        kind = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return Response(content, media_type=kind, headers=headers)
 
     if DIST.exists():
         app.mount("/", StaticFiles(directory=DIST, html=True), name="panel")

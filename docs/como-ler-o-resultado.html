@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como ler o resultado | Comparador de Imagens</title>
+<meta name="description" content="O que significam o parecer, as mudanças e os avisos.">
+<link rel="icon" href="assets/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/estilo.css">
+<script src="assets/busca.js" defer></script>
+<script src="assets/docs.js" defer></script>
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="topo">
+<a class="marca" href="index.html"><img src="assets/icone.svg" alt="" width="34" height="34"><div>Comparador de Imagens<span>Documentação</span></div></a>
+<button class="abrir-busca" type="button" aria-label="Buscar na documentação" hidden><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5"/><path d="m11.5 11.5 4.5 4.5"/></svg><span>Buscar</span><kbd>/</kbd></button>
+<button class="abrir-menu" type="button" aria-label="Abrir as páginas" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
+</header>
+<div class="quadro">
+<nav class="paginas" aria-label="Páginas">
+<ul>
+<li><a href="index.html">Início</a></li>
+<li><a href="produto.html">O produto</a></li>
+<li><a href="como-a-comparacao-funciona.html">Como a comparação funciona</a></li>
+<li><a href="agentes-e-prompts.html">Agentes e prompts</a></li>
+<li><a href="como-ler-o-resultado.html" aria-current="page">Como ler o resultado</a></li>
+<li><a href="lote-e-base-em-excel.html">Lote e base em Excel</a></li>
+<li><a href="configuracao-e-operacao.html">Configuração e operação</a></li>
+</ul>
+</nav>
+<aside class="nesta" aria-label="Nesta página" hidden></aside>
+<main class="texto" id="conteudo">
+<h1>Como ler o resultado</h1>
+<h2 id="a-ordem-recomendada">A ordem recomendada</h2>
+<ol>
+<li><strong>O parecer e a conclusão</strong>, no topo.</li>
+<li><strong>Os pontos de atenção</strong>, com o que o próprio resultado pede para conferir.</li>
+<li><strong>As fotos de cada grupo</strong>, começando pelos que não estão como &quot;Executado&quot;.</li>
+<li><strong>O que não dá para afirmar</strong>, no fim de cada grupo.</li>
+</ol>
+<h2 id="servico-executado">Serviço executado?</h2>
+<p>Cada grupo recebe um parecer do modelo, com o motivo e as pendências:</p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Parecer</th>
+<th scope="col">Significa</th>
+<th scope="col">O que fazer</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><span class="parecer" data-valor="executed">Executado</span></td>
+<td>O depois mostra o serviço concluído, sem pendência visível</td>
+<td>Conferir por amostragem</td>
+</tr>
+<tr>
+<td><span class="parecer" data-valor="partial">Parcial</span></td>
+<td>Feito em parte ou com pendência visível</td>
+<td>Ler as pendências</td>
+</tr>
+<tr>
+<td><span class="parecer" data-valor="not_executed">Não executado</span></td>
+<td>O depois está como o antes</td>
+<td>Conferir se a foto do depois é a certa</td>
+</tr>
+<tr>
+<td><span class="parecer" data-valor="undetermined">Não dá para confirmar</span></td>
+<td>Lugar diferente, foto ruim ou resultado fora do quadro</td>
+<td>Pedir outra foto ou verificar no local</td>
+</tr>
+<tr>
+<td><span class="parecer" data-valor="not_applicable">Não se aplica</span></td>
+<td>As imagens não documentam um serviço, como duas versões de um documento</td>
+<td>O parecer não aparece na tela</td>
+</tr>
+</tbody></table>
+</div>
+<p>&quot;Executado&quot; quer dizer <strong>&quot;parece concluído nas fotos&quot;</strong>. Não atesta a qualidade do preparo, do material ou do funcionamento.</p>
+<h3 id="parecer-do-conjunto">Parecer do conjunto</h3>
+<p>Quando há vários grupos, o parecer final é calculado pelo programa:</p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Grupos do relatório</th>
+<th scope="col">Parecer final</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Todos executados</td>
+<td><span class="parecer" data-valor="executed">Executado</span></td>
+</tr>
+<tr>
+<td>Todos não executados</td>
+<td><span class="parecer" data-valor="not_executed">Não executado</span></td>
+</tr>
+<tr>
+<td>Algum parcial, ou executados e não executados misturados</td>
+<td><span class="parecer" data-valor="partial">Parcial</span></td>
+</tr>
+<tr>
+<td>Nos outros casos, com algum grupo sem confirmação ou com falha</td>
+<td><span class="parecer" data-valor="undetermined">Não dá para confirmar</span></td>
+</tr>
+</tbody></table>
+</div>
+<p>Grupos em que o parecer não se aplica ficam fora da conta. Exemplo: três grupos executados e um que falhou resultam em &quot;Não dá para confirmar&quot;, porque falta ver um local.</p>
+<div class="ferramenta" data-ferramenta="parecer" data-sem-busca hidden>
+<h4 class="titulo-ferramenta">Teste a regra</h4>
+<ol class="grupos"></ol>
+<button class="botao" type="button" data-acao="adicionar">Acrescentar grupo</button>
+<div class="saida" aria-live="polite"><p>Parecer final: <span class="parecer"></span></p><p></p></div>
+</div>
+<h2 id="as-mudancas">As mudanças</h2>
+<p>Cada mudança tem um número, que é o mesmo na lista e na foto.</p>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Tipo</th>
+<th scope="col">Quer dizer</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Acrescentado</td>
+<td>Existe no depois e não existia no antes</td>
+</tr>
+<tr>
+<td>Retirado</td>
+<td>Existia no antes e não aparece no depois</td>
+</tr>
+<tr>
+<td>Alterado</td>
+<td>O mesmo item com cor, texto, peça ou modelo diferente</td>
+</tr>
+<tr>
+<td>Mudou de lugar</td>
+<td>O mesmo item em outra posição</td>
+</tr>
+<tr>
+<td>Reparado</td>
+<td>Dano corrigido ou acabamento feito</td>
+</tr>
+<tr>
+<td>Danificado</td>
+<td>Dano que não existia</td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>Relevância</strong> e <strong>confiança</strong> são coisas diferentes:</p>
+<ul>
+<li><strong>Relevância:</strong> quanto a mudança importa <em>para o seu pedido</em>. O mesmo adesivo pode ter relevância baixa em &quot;houve pintura?&quot; e alta em &quot;o que foi retirado?&quot;.</li>
+<li><strong>Confiança:</strong> quanto o modelo acredita que a mudança é <em>real</em>, e não efeito de ângulo, luz ou foco.</li>
+</ul>
+<p>Confira primeiro as mudanças de <strong>relevância alta com confiança baixa</strong>. As duas notas são avaliações do próprio modelo, não probabilidades medidas.</p>
+<p><strong>Ver na imagem</strong> aproxima o lugar exato. Mudanças &quot;sem localização na imagem&quot; foram percebidas, mas o modelo não conseguiu marcar onde.</p>
+<h2 id="os-outros-quadros">Os outros quadros</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Quadro</th>
+<th scope="col">Para que serve</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Tamanho da mudança</strong></td>
+<td>Avaliação do modelo sobre o conjunto: sem mudança, pouca, moderada ou grande</td>
+</tr>
+<tr>
+<td><strong>Área com diferença (%)</strong></td>
+<td>Medida de pixels, sem modelo. Não indica importância</td>
+</tr>
+<tr>
+<td><strong>Etapa a etapa</strong></td>
+<td>Com três ou mais fotos, o que aconteceu entre cada uma e a seguinte</td>
+</tr>
+<tr>
+<td><strong>Continua igual</strong></td>
+<td>Itens importantes para o pedido que não mudaram</td>
+</tr>
+<tr>
+<td><strong>Diferenças só de captura</strong></td>
+<td>O que mudou na foto, e não na cena</td>
+</tr>
+<tr>
+<td><strong>O que não dá para afirmar</strong></td>
+<td>Limites das imagens. Leia antes de aprovar</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="o-comparador-visual">O comparador visual</h2>
+<div class="tabela">
+<table>
+<thead>
+<tr>
+<th scope="col">Modo</th>
+<th scope="col">Bom para</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Lado a lado</td>
+<td>Visão geral, com zoom e movimento sincronizados. Funciona sempre</td>
+</tr>
+<tr>
+<td>Cortina</td>
+<td>Acompanhar uma borda ou superfície, arrastando a divisória</td>
+</tr>
+<tr>
+<td>Sobreposição</td>
+<td>Ver se algo saiu do lugar</td>
+</tr>
+<tr>
+<td>Alternar</td>
+<td>Achar mudanças pequenas, que &quot;piscam&quot; na troca das fotos</td>
+</tr>
+<tr>
+<td>Mapa de diferenças</td>
+<td>Procurar regiões que mudaram e não foram citadas</td>
+</tr>
+</tbody></table>
+</div>
+<p>Os quatro últimos dependem do alinhamento das fotos. Sem ele, o mapa não fica disponível e o painel avisa.</p>
+<h2 id="sinais-de-que-e-preciso-conferir">Sinais de que é preciso conferir</h2>
+<ul>
+<li><strong>&quot;As imagens parecem ser de lugares ou objetos diferentes&quot;:</strong> o grupo pode estar errado. Ajuste em <em>Analisar de novo</em>.</li>
+<li><strong>&quot;A ordem parece invertida&quot;:</strong> o aviso traz um botão para trocar e analisar de novo.</li>
+<li><strong>Fotos em &quot;Imagens fora dos grupos&quot;:</strong> talvez um local não tenha sido analisado.</li>
+<li><strong>Mudança que você vê e a lista não traz:</strong> refaça com um pedido mais específico, citando o ponto.</li>
+<li><strong>Parecer que não combina com as fotos:</strong> vale a foto.</li>
+</ul>
+<nav class="seguir" aria-label="Continuar a leitura">
+<a href="agentes-e-prompts.html"><span>Página anterior</span>Agentes e prompts</a>
+<a class="proxima" href="lote-e-base-em-excel.html"><span>Próxima página</span>Lote e base em Excel</a>
+</nav>
+</main>
+</div>
+</body>
+</html>
